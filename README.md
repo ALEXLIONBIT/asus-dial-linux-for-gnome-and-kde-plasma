@@ -70,6 +70,25 @@ The kernel creates no input device for the dial. This program reads the raw data
 
 **House.** Shows a picture that tilts as you rotate. Set the path of your own image in `HOUSE_IMAGE` at the top of the `asus-dial` file; if the file is missing you just get an "image not found" message.
 
+## The ASUS key
+
+The key with four squares and a plus, next to **Alt Gr**, does nothing on Linux. ASUS Dial gives it a job: choose which in **ASUS Dial Manager → ASUS key** (the default is the app grid).
+
+| Choice | What a press does |
+|---|---|
+| **App grid** (default) | opens the list of all the apps; press again to close it (GNOME: the overview's app grid; KDE Plasma: the application launcher) |
+| **Dial AI in voice mode** | opens the ASUS Dial AI app straight in voice mode, or switches the open app to it |
+| **Screenshot of an area** | the desktop's own screenshot tool, ready to draw a rectangle (GNOME: the screenshot UI; Plasma: Spectacle) |
+| **Microphone mute / unmute** | mutes or unmutes the default microphone, with a message on screen |
+| **Do not disturb on / off** | hides or shows the notification pop-ups |
+| **Power and fans** | where the fans can be driven: quiet → normal → maximum, as in the *Fans* mode; elsewhere power saver → balanced → performance |
+| **Open an app of your choice** | opens the app picked in the list under the menu |
+| **Dial mode: …** | puts the dial in one of its modes (volume, brightness, scroll, your custom modes…) |
+
+**Try it now** runs the choice without the key. Other programs can press it too, through the dial's socket: `{"do":"key","args":{"action":"mic"}}` (no `action` = what the key is set to).
+
+**Screenshots.** `asus-dial-screenshot [FILE]` saves a picture of the whole screen through the desktop portal, with no dialog (default: the *Screenshots* folder inside your Pictures folder), handy for bug reports. `install.sh` lets ASUS Dial (`io.github.alexlionbit.AsusDial`) take screenshots without asking; no other app gets that permission.
+
 ## GNOME and KDE Plasma
 
 The same program runs on both desktops and finds out by itself which one it is on, at every start. Most modes work the same everywhere (keys, scrolling, volume, media, timer, GPU, lock); the ones that need the desktop use its own services (`asus_dial_desktop.py`):
@@ -81,7 +100,8 @@ The same program runs on both desktops and finds out by itself which one it is o
 | Night light | gsettings, schedule set to "all day" | KWin Night Light (`kwinrc`, mode *Always on*) |
 | Screen zoom | GNOME magnifier | KWin **Zoom** effect |
 | Which window has the focus (browser modes, Rickroll) | `xprop`: X11 windows only | a small **KWin script** that tells the dial over D-Bus: every window, **Wayland included** |
-| On-screen menu and messages | X11 window, scaled by GNOME | X11 window (XWayland) scaled with `GDK_SCALE` from Plasma's scale; real KWin blur behind it when the theme uses blur |
+| On-screen menu and messages | X11 window (XWayland), scaled by GNOME: the welcome too, so it walks along the bottom edge and adds no icon to the dock | X11 window (XWayland) scaled with `GDK_SCALE` from Plasma's scale; real KWin blur behind it when the theme uses blur |
+| ASUS key (app grid, area screenshot, do not disturb) | the shortcuts set in GNOME's keyboard settings (`Super+A` and `Print` by default); notification pop-ups through gsettings | Plasma's application launcher, Spectacle, notifications inhibited through `org.freedesktop.Notifications` |
 
 On Plasma the browser modes (*Tabs*, *Find*) and the page zoom therefore know exactly when a browser has the focus, on Wayland too. Nothing is changed in Plasma's settings for good: the night light puts your own mode back when you turn it off, the KWin script is loaded only while the dial runs.
 
@@ -119,22 +139,28 @@ sudo usermod -aG input "$USER"
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=hidraw
 sudo udevadm trigger --name-match=uinput
+sudo udevadm trigger --subsystem-match=hwmon --action=add
+sudo usermod -aG systemd-journal "$USER"
 ```
 
-Then **log out and back in** (or reboot) so the `input` group takes effect.
+The `hwmon` line gives the `input` group the fan switches of the `asus` driver (`pwm*_enable`), for the *Fans* mode. The ASUS key is read from the kernel log, which your user can read when it is in the `wheel`, `adm` or `systemd-journal` group: the last line is only needed if you are in none of them (`install.sh` checks).
+
+Then **log out and back in** (or reboot) so the new groups take effect.
 
 ### 3. The program
 
 ```bash
 mkdir -p ~/.local/bin
-cp asus-dial asus-dial-ai asus-dial-ai-app asus-dial-gpu asus-dial-manager asus-dial-welcome asus_dial_*.py ~/.local/bin/
-chmod +x ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-ai-app ~/.local/bin/asus-dial-gpu ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-welcome
+cp asus-dial asus-dial-ai asus-dial-ai-app asus-dial-gpu asus-dial-manager asus-dial-screenshot asus-dial-welcome asus_dial_*.py ~/.local/bin/
+chmod +x ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-ai-app ~/.local/bin/asus-dial-gpu ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-screenshot ~/.local/bin/asus-dial-welcome
 # launcher for the settings app (shows up in the applications menu)
 mkdir -p ~/.local/share/applications
 sed "s#^Exec=.*#Exec=$HOME/.local/bin/asus-dial-manager#" asus-dial-manager.desktop > ~/.local/share/applications/asus-dial-manager.desktop
 # welcome animation at every login
 mkdir -p ~/.config/autostart
 sed "s#^Exec=.*#Exec=$HOME/.local/bin/asus-dial-welcome#" asus-dial-welcome.desktop > ~/.config/autostart/asus-dial-welcome.desktop
+# lets asus-dial-screenshot take screenshots without asking (the desktop portal's permission store)
+busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore SetPermission sbssas screenshot true screenshot io.github.alexlionbit.AsusDial 1 yes
 ```
 
 To try it right away, from a terminal: `~/.local/bin/asus-dial`.
@@ -166,6 +192,7 @@ Open **ASUS Dial Manager** from the applications menu (or run `asus-dial-manager
 - **Appearance tab:** how the circular menu and the on-screen messages look, with a live preview drawn by the same code as the dial. Pick a **preset** (Default, Glass, Neon, Rainbow ✨, Sunset, Paper, Halloween 🎃, **Christmas 🎄**, **Plasma 💠**, OLED black, Forest, Midnight, Ocean, Sakura, Ember) and tweak anything: **background** (plain color with opacity, a **cropped image** of yours, a spinning **rainbow** with sparkles, or the **Halloween 🎃** scene with ghosts, tombstones, a dancing skeleton, pumpkins, bats, a spider and cobwebs), **blur** (frosted glass: a blurred snapshot of what is behind the menu, taken when it opens), colors of the selected slice and of the text, **glow**, **glossy reflection**, **shadow** and **sparkles**. **Plasma 💠** looks like KDE's Breeze: on Plasma the menu and the messages are **real frosted glass** (KWin blurs what is behind them, like Plasma's own panels, also while they zoom in and out), with **Breeze icons** instead of emoji, the chosen mode big in the middle, and messages laid out like Plasma's OSD (icon, text, thin bar). It takes its colors and accent color from the desktop: *Plasma style* follows the system's light or dark look by itself (it changes as soon as you switch the desktop), or stays *Light* or *Dark* if you choose so. It works on GNOME too (light/dark and accent from the desktop portal).
 - **Animations tab:** the menu and the on-screen messages **fade in/out smoothly**. Choose the **effect** for when they appear and for when they go away (none, fade, zoom, slide up, bounce, spin, or *fan*, a clock-style wipe), how long each takes (0–800 ms; 0 = instant), the **motion curve** (smooth, linear, overshoot, elastic, bouncy), whether the highlight **slides** from one slice to the next, and the transition used when you change tab in this app (crossfade, slide, cover, reveal…) or turn the app's animations off. A looping preview shows your choices.
 - **General tab:** language of the dial and of the app, and everything about the **welcome** (see below), with a live preview.
+- **ASUS key tab:** what the key next to Alt Gr does (see *The ASUS key*), the app to open, **Try it now**, and under *Key code (advanced)* the code your laptop sends, if it is not `0x53`.
 
 **Welcome at login.** Every time you log in (4 seconds after the desktop loads) a character walks in along the bottom of the screen, waves, writes a message in a speech bubble — no voice, no sounds — bows and walks out (about 12 seconds). In the General tab you can switch it off, and choose: the **character** (human, robot, skeleton, or **your own PNG** — transparent background looks best), its **color**, a **rainbow style** (rainbow arc, color-cycling character, sparkles; it is always on when the theme is Rainbow), the **message** (`{name}` is replaced by the name; leave it empty for the default) and the **name** to greet (empty = “User”). With the Halloween theme the character wears a witch hat and a ghost, a pumpkin and bats appear; with the **Christmas** theme it wears a Santa hat and a lit tree, a snowman, presents and falling snow appear (the menu gets a candy-cane ring, twinkling lights, baubles, holly and a Santa hat too); the bubble follows the theme colors. **Play it now on screen** runs it immediately (`asus-dial-welcome --now`). It is started by the desktop through `~/.config/autostart/asus-dial-welcome.desktop`.
 
@@ -193,17 +220,19 @@ Everything is at the top of the `asus-dial` file: mode names and icons (`NAMES`,
 - **Keyboard backlight** uses GNOME's power daemon or PowerDevil on Plasma (UPower if neither answers); it is meant for the ASUS keyboard with levels 0 to 3.
 - **Scale on Plasma.** The menu is an X11 window and GTK 3 scales those only by whole numbers: at 190% it is drawn at 200%.
 - *Power off* **really shuts the computer down**: rotate clockwise until the bar is full, then you have 5 seconds to cancel with a click or by rotating.
+- **The ASUS key.** The kernel's `asus-wmi` driver has no key for its code (`0x53`), so it only writes `asus_wmi: Unknown key code 0x53` in the kernel log. The dial reads that line (`journalctl --dmesg --follow`): the key works while the dial runs, about a tenth of a second after the press. Other models may send another code: write it in the Manager (*ASUS key → Key code*).
 - It has been tested on a single laptop. If your dial has a different ID, change `HID_ID` in `asus-dial` (find it with `cat /sys/class/hidraw/hidraw*/device/uevent | grep HID_ID`).
 
 ## Uninstall
 
 ```bash
 systemctl --user disable --now asus-dial
-rm ~/.config/systemd/user/asus-dial.service ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-welcome ~/.local/bin/asus_dial_config.py ~/.local/bin/asus_dial_theme.py ~/.local/bin/asus_dial_characters.py ~/.local/bin/asus_dial_gpu.py ~/.local/bin/asus_dial_desktop.py ~/.local/bin/asus-dial-gpu ~/.config/environment.d/60-asus-dial-gpu.conf
+rm ~/.config/systemd/user/asus-dial.service ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-screenshot ~/.local/bin/asus-dial-welcome ~/.local/bin/asus_dial_config.py ~/.local/bin/asus_dial_theme.py ~/.local/bin/asus_dial_characters.py ~/.local/bin/asus_dial_gpu.py ~/.local/bin/asus_dial_desktop.py ~/.local/bin/asus-dial-gpu ~/.config/environment.d/60-asus-dial-gpu.conf
 rm -f ~/.local/share/applications/asus-dial-manager.desktop ~/.config/autostart/asus-dial-welcome.desktop
 rm -rf ~/.config/asus-dial ~/.local/share/asus-dial
 rm -f ~/.config/asus-dial.tool ~/.config/asus-dial.night.json ~/.config/asus-dial.lang ~/.config/asus-dial.ai
 sudo rm /etc/udev/rules.d/99-asus-dial.rules
+busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore DeletePermission sss screenshot screenshot io.github.alexlionbit.AsusDial
 # optional, to also remove Ollama and the downloaded models:
 rm -rf ~/.local/ollama ~/.ollama
 ```
@@ -286,6 +315,25 @@ El kernel no crea ningún dispositivo de entrada para la rueda. Este programa le
 
 **Casa.** Muestra una imagen que se inclina al girar. Pon la ruta de tu propia imagen en `HOUSE_IMAGE`, al principio del archivo `asus-dial`; si el archivo no existe solo verás el mensaje «imagen no encontrada».
 
+## La tecla ASUS
+
+La tecla con cuatro cuadrados y un más, junto a **Alt Gr**, no hace nada en Linux. ASUS Dial le da una función: elige cuál en **ASUS Dial Manager → Tecla ASUS** (de serie es la cuadrícula de apps).
+
+| Opción | Qué hace al pulsarla |
+|---|---|
+| **Cuadrícula de apps** (de serie) | abre la lista de todas las apps; púlsala otra vez para cerrarla (GNOME: la cuadrícula de la vista general; KDE Plasma: el lanzador de aplicaciones) |
+| **Dial AI en modo voz** | abre la app ASUS Dial AI directamente en modo voz, o pasa a él si la app ya está abierta |
+| **Captura de un área** | la herramienta de capturas del escritorio, lista para dibujar un rectángulo (GNOME: la interfaz de capturas; Plasma: Spectacle) |
+| **Silenciar / activar el micrófono** | silencia o activa el micrófono predeterminado, con un mensaje en pantalla |
+| **No molestar sí / no** | oculta o muestra los globos de las notificaciones |
+| **Energía y ventiladores** | donde los ventiladores se pueden controlar: silenciosos → normales → al máximo, como el modo *Ventiladores*; si no, ahorro → equilibrado → rendimiento |
+| **Abrir una app a elegir** | abre la app elegida en la lista bajo el menú |
+| **Modo de la rueda: …** | pone la rueda en uno de sus modos (volumen, brillo, desplazamiento, tus modos personalizados…) |
+
+**Probar ahora** ejecuta la opción sin la tecla. Otros programas también pueden pulsarla, por el socket de la rueda: `{"do":"key","args":{"action":"mic"}}` (sin `action` = lo que tenga asignado la tecla).
+
+**Capturas.** `asus-dial-screenshot [ARCHIVO]` guarda una imagen de toda la pantalla por el portal del escritorio, sin diálogos (de serie: la carpeta *Screenshots* dentro de tu carpeta Imágenes), útil para informar de errores. `install.sh` permite a ASUS Dial (`io.github.alexlionbit.AsusDial`) hacer capturas sin preguntar; ninguna otra app recibe ese permiso.
+
 ## GNOME y KDE Plasma
 
 El mismo programa funciona en los dos escritorios y averigua solo en cuál está, cada vez que arranca. La mayoría de los modos funcionan igual en todas partes (teclas, desplazamiento, volumen, multimedia, temporizador, GPU, bloqueo); los que necesitan el escritorio usan sus propios servicios (`asus_dial_desktop.py`):
@@ -297,7 +345,8 @@ El mismo programa funciona en los dos escritorios y averigua solo en cuál está
 | Luz nocturna | gsettings, horario «todo el día» | Luz nocturna de KWin (`kwinrc`, modo *Siempre activa*) |
 | Zoom de pantalla | lupa de GNOME | efecto **Zoom** de KWin |
 | Qué ventana tiene el foco (modos del navegador, Rickroll) | `xprop`: solo ventanas X11 | un pequeño **script de KWin** que se lo dice al dial por D-Bus: todas las ventanas, **también en Wayland** |
-| Menú y mensajes en pantalla | ventana X11, escalada por GNOME | ventana X11 (XWayland) escalada con `GDK_SCALE` según la escala de Plasma; desenfoque real de KWin detrás si el tema usa desenfoque |
+| Menú y mensajes en pantalla | ventana X11 (XWayland), escalada por GNOME: también la bienvenida, que así camina por el borde inferior y no añade ningún icono al dock | ventana X11 (XWayland) escalada con `GDK_SCALE` según la escala de Plasma; desenfoque real de KWin detrás si el tema usa desenfoque |
+| Tecla ASUS (cuadrícula de apps, captura de un área, no molestar) | los atajos de la configuración de teclado de GNOME (`Súper+A` e `Impr` de serie); globos de notificaciones con gsettings | el lanzador de aplicaciones de Plasma, Spectacle, notificaciones inhibidas con `org.freedesktop.Notifications` |
 
 Así, en Plasma los modos del navegador (*Pestañas*, *Buscar*) y el zoom de la página saben exactamente cuándo el navegador tiene el foco, también en Wayland. No se cambia nada de Plasma para siempre: la luz nocturna vuelve a tu modo al apagarla y el script de KWin solo está cargado mientras el dial funciona.
 
@@ -335,22 +384,28 @@ sudo usermod -aG input "$USER"
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=hidraw
 sudo udevadm trigger --name-match=uinput
+sudo udevadm trigger --subsystem-match=hwmon --action=add
+sudo usermod -aG systemd-journal "$USER"
 ```
 
-Después **cierra la sesión y vuelve a entrar** (o reinicia) para que se aplique el grupo `input`.
+La línea `hwmon` da al grupo `input` los interruptores de los ventiladores del controlador `asus` (`pwm*_enable`), para el modo *Ventiladores*. La tecla ASUS se lee del registro del kernel, que tu usuario puede leer si está en el grupo `wheel`, `adm` o `systemd-journal`: la última línea solo hace falta si no estás en ninguno (`install.sh` lo comprueba).
+
+Después **cierra la sesión y vuelve a entrar** (o reinicia) para que se apliquen los grupos nuevos.
 
 ### 3. El programa
 
 ```bash
 mkdir -p ~/.local/bin
-cp asus-dial asus-dial-ai asus-dial-ai-app asus-dial-gpu asus-dial-manager asus-dial-welcome asus_dial_*.py ~/.local/bin/
-chmod +x ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-ai-app ~/.local/bin/asus-dial-gpu ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-welcome
+cp asus-dial asus-dial-ai asus-dial-ai-app asus-dial-gpu asus-dial-manager asus-dial-screenshot asus-dial-welcome asus_dial_*.py ~/.local/bin/
+chmod +x ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-ai-app ~/.local/bin/asus-dial-gpu ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-screenshot ~/.local/bin/asus-dial-welcome
 # launcher for the settings app (shows up in the applications menu)
 mkdir -p ~/.local/share/applications
 sed "s#^Exec=.*#Exec=$HOME/.local/bin/asus-dial-manager#" asus-dial-manager.desktop > ~/.local/share/applications/asus-dial-manager.desktop
 # welcome animation at every login
 mkdir -p ~/.config/autostart
 sed "s#^Exec=.*#Exec=$HOME/.local/bin/asus-dial-welcome#" asus-dial-welcome.desktop > ~/.config/autostart/asus-dial-welcome.desktop
+# permite a asus-dial-screenshot hacer capturas sin preguntar (almacén de permisos del portal del escritorio)
+busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore SetPermission sbssas screenshot true screenshot io.github.alexlionbit.AsusDial 1 yes
 ```
 
 Para probarlo enseguida, desde una terminal: `~/.local/bin/asus-dial`.
@@ -382,6 +437,7 @@ Abre **ASUS Dial Manager** desde el menú de aplicaciones (o ejecuta `asus-dial-
 - **Pestaña Aspecto:** cómo se ven el menú circular y los mensajes en pantalla, con una vista previa en vivo dibujada por el mismo código que la rueda. Elige un **preajuste** (Predeterminado, Cristal, Neón, Arcoíris ✨, Atardecer, Papel, Halloween 🎃, **Navidad 🎄**, **Plasma 💠**, Negro OLED, Bosque, Medianoche, Océano, Sakura, Brasa) y ajusta lo que quieras: **fondo** (color liso con opacidad, una **imagen recortada** tuya, un **arcoíris** que gira con destellos o la escena de **Halloween 🎃** con fantasmas, tumbas, un esqueleto bailando, calabazas, murciélagos, una araña y telarañas), **desenfoque** (cristal esmerilado: una captura desenfocada de lo que hay detrás del menú, tomada al abrirlo), colores de la porción elegida y del texto, **luminiscencia**, **reflejo brillante**, **sombra** y **destellos**. **Plasma 💠** imita Breeze de KDE: en Plasma el menú y los mensajes son **cristal esmerilado de verdad** (KWin desenfoca lo que hay detrás, como en los paneles de Plasma, también mientras aparecen con zoom), con **iconos Breeze** en lugar de emoji, el modo elegido en grande en el centro y mensajes con el diseño del OSD de Plasma (icono, texto, barra fina). Toma los colores y el color de acento del escritorio: *Estilo Plasma* sigue solo el aspecto claro u oscuro del sistema (cambia en cuanto cambias el escritorio), o se queda en *Claro* u *Oscuro* si lo eliges. También funciona en GNOME (claro/oscuro y acento desde el portal del escritorio).
 - **Pestaña Animaciones:** el menú y los mensajes en pantalla **aparecen y desaparecen con fluidez**. Elige el **efecto** al aparecer y al desaparecer (ninguno, fundido, zoom, subir deslizando, rebote, giro o *abanico*, un barrido tipo reloj), cuánto dura cada uno (0–800 ms; 0 = al instante), la **curva de movimiento** (suave, lineal, con rebasamiento, elástica, con rebotes), si el resaltado **se desliza** de una porción a la siguiente, y la transición al cambiar de pestaña en esta app (fundido cruzado, deslizar, cubrir, descubrir…) o desactivar las animaciones de la app. Una vista previa en bucle muestra tus elecciones.
 - **Pestaña General:** idioma de la rueda y de la app, y todo lo de la **bienvenida** (ver abajo), con vista previa en vivo.
+- **Pestaña Tecla ASUS:** qué hace la tecla junto a Alt Gr (ver *La tecla ASUS*), la app que se abre, **Probar ahora** y, en *Código de la tecla (avanzado)*, el código que envía tu portátil si no es `0x53`.
 
 **Bienvenida al iniciar sesión.** Cada vez que inicias sesión (4 segundos después de cargar el escritorio) un personaje entra caminando por la parte inferior de la pantalla, saluda, escribe un mensaje en un bocadillo —sin voz y sin sonidos—, hace una reverencia y se va (unos 12 segundos). En la pestaña General puedes desactivarla y elegir: el **personaje** (humano, robot, esqueleto o **tu propio PNG** —queda mejor con fondo transparente—), su **color**, un **estilo arcoíris** (arco iris, personaje que cambia de color, destellos; siempre activo con el tema Arcoíris), el **mensaje** (`{name}` se sustituye por el nombre; vacío = mensaje predeterminado) y el **nombre** a saludar (vacío = «User»). Con el tema Halloween el personaje lleva sombrero de bruja y aparecen un fantasma, una calabaza y murciélagos; con el tema **Navidad** lleva un gorro de Papá Noel y aparecen un árbol iluminado, un muñeco de nieve, regalos y nieve cayendo (el menú recibe un aro de bastón de caramelo, luces parpadeantes, bolas, acebo y un gorro de Papá Noel); el bocadillo sigue los colores del tema. **Reproducir ahora en pantalla** la ejecuta al instante (`asus-dial-welcome --now`). El escritorio la inicia con `~/.config/autostart/asus-dial-welcome.desktop`.
 
@@ -409,17 +465,19 @@ Todo está al principio del archivo `asus-dial`: nombres e iconos de los modos (
 - **La retroiluminación del teclado** usa el demonio de energía de GNOME o PowerDevil en Plasma (UPower si ninguno responde); está pensada para el teclado ASUS con niveles de 0 a 3.
 - **Escala en Plasma.** El menú es una ventana X11 y GTK 3 solo las escala por números enteros: al 190 % se dibuja al 200 %.
 - *Apagar* **apaga el ordenador de verdad**: gira en sentido horario hasta llenar la barra y tendrás 5 segundos para cancelar con un clic o girando.
+- **La tecla ASUS.** El controlador `asus-wmi` del kernel no tiene ninguna tecla para su código (`0x53`), así que solo escribe `asus_wmi: Unknown key code 0x53` en el registro del kernel. La rueda lee esa línea (`journalctl --dmesg --follow`): la tecla funciona mientras la rueda está en marcha, una décima de segundo después de pulsarla. Otros modelos pueden enviar otro código: escríbelo en el Manager (*Tecla ASUS → Código de la tecla*).
 - Solo se ha probado en un portátil. Si tu rueda tiene otro identificador, cambia `HID_ID` en `asus-dial` (lo encuentras con `cat /sys/class/hidraw/hidraw*/device/uevent | grep HID_ID`).
 
 ## Desinstalar
 
 ```bash
 systemctl --user disable --now asus-dial
-rm ~/.config/systemd/user/asus-dial.service ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-welcome ~/.local/bin/asus_dial_config.py ~/.local/bin/asus_dial_theme.py ~/.local/bin/asus_dial_characters.py ~/.local/bin/asus_dial_gpu.py ~/.local/bin/asus_dial_desktop.py ~/.local/bin/asus-dial-gpu ~/.config/environment.d/60-asus-dial-gpu.conf
+rm ~/.config/systemd/user/asus-dial.service ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-screenshot ~/.local/bin/asus-dial-welcome ~/.local/bin/asus_dial_config.py ~/.local/bin/asus_dial_theme.py ~/.local/bin/asus_dial_characters.py ~/.local/bin/asus_dial_gpu.py ~/.local/bin/asus_dial_desktop.py ~/.local/bin/asus-dial-gpu ~/.config/environment.d/60-asus-dial-gpu.conf
 rm -f ~/.local/share/applications/asus-dial-manager.desktop ~/.config/autostart/asus-dial-welcome.desktop
 rm -rf ~/.config/asus-dial ~/.local/share/asus-dial
 rm -f ~/.config/asus-dial.tool ~/.config/asus-dial.night.json ~/.config/asus-dial.lang ~/.config/asus-dial.ai
 sudo rm /etc/udev/rules.d/99-asus-dial.rules
+busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore DeletePermission sss screenshot screenshot io.github.alexlionbit.AsusDial
 # opcional, para quitar también Ollama y los modelos descargados:
 rm -rf ~/.local/ollama ~/.ollama
 ```
@@ -502,6 +560,25 @@ Il kernel non crea nessun dispositivo di input per la manopola. Questo programma
 
 **Casa.** Mostra un'immagine che si inclina con la manopola. Metti il percorso della tua immagine in `HOUSE_IMAGE` in cima al file `asus-dial`; se il file non c'è, compare solo il messaggio «Immagine non trovata».
 
+## Il tasto ASUS
+
+Il tasto con quattro quadrati e un più, vicino ad **Alt Gr**, su Linux non fa niente. ASUS Dial gli dà un compito: scegli quale in **ASUS Dial Manager → Tasto ASUS** (di serie è la griglia delle app).
+
+| Scelta | Cosa fa quando lo premi |
+|---|---|
+| **Griglia delle app** (di serie) | apre l'elenco di tutte le app; premilo di nuovo per chiuderlo (GNOME: la griglia della panoramica; KDE Plasma: il menu delle applicazioni) |
+| **Dial AI a voce** | apre l'app ASUS Dial AI direttamente in modalità voce, o ci passa se l'app è già aperta |
+| **Screenshot di un'area** | lo strumento di screenshot del desktop, pronto per disegnare un rettangolo (GNOME: l'interfaccia di screenshot; Plasma: Spectacle) |
+| **Microfono muto / attivo** | silenzia o riattiva il microfono predefinito, con un messaggio a schermo |
+| **Non disturbare sì / no** | nasconde o mostra i fumetti delle notifiche |
+| **Energia e ventole** | dove le ventole si possono comandare: silenziose → normali → al massimo, come la modalità *Ventole*; altrimenti risparmio → bilanciato → prestazioni |
+| **Apri un'app a scelta** | apre l'app scelta nell'elenco sotto il menu |
+| **Modalità della manopola: …** | mette la manopola in una delle sue modalità (volume, luminosità, scorrimento, le tue modalità personalizzate…) |
+
+**Prova adesso** esegue la scelta senza il tasto. Anche altri programmi possono premerlo, tramite il socket della manopola: `{"do":"key","args":{"action":"mic"}}` (senza `action` = quello che è impostato sul tasto).
+
+**Screenshot.** `asus-dial-screenshot [FILE]` salva un'immagine di tutto lo schermo tramite il portale del desktop, senza finestre di conferma (di serie: la cartella *Screenshots* dentro la tua cartella Immagini), utile per segnalare un bug. `install.sh` permette ad ASUS Dial (`io.github.alexlionbit.AsusDial`) di fare screenshot senza chiedere; nessun'altra app riceve questo permesso.
+
 ## GNOME e KDE Plasma
 
 Lo stesso programma funziona su entrambi i desktop e capisce da solo su quale si trova, a ogni avvio. Quasi tutte le modalità funzionano allo stesso modo ovunque (tasti, scorrimento, volume, multimedia, timer, GPU, blocco); quelle che hanno bisogno del desktop usano i suoi servizi (`asus_dial_desktop.py`):
@@ -513,7 +590,8 @@ Lo stesso programma funziona su entrambi i desktop e capisce da solo su quale si
 | Luce notturna | gsettings, orario «tutto il giorno» | Luce notturna di KWin (`kwinrc`, modalità *Sempre attiva*) |
 | Zoom dello schermo | lente di GNOME | effetto **Zoom** di KWin |
 | Quale finestra ha il focus (modalità del browser, Rickroll) | `xprop`: solo finestre X11 | un piccolo **script di KWin** che lo dice al dial via D-Bus: tutte le finestre, **anche su Wayland** |
-| Menu e messaggi a schermo | finestra X11, scalata da GNOME | finestra X11 (XWayland) scalata con `GDK_SCALE` secondo la scala di Plasma; vera sfocatura di KWin dietro se il tema la usa |
+| Menu e messaggi a schermo | finestra X11 (XWayland), scalata da GNOME: anche il benvenuto, che così cammina lungo il bordo basso e non aggiunge icone al dock | finestra X11 (XWayland) scalata con `GDK_SCALE` secondo la scala di Plasma; vera sfocatura di KWin dietro se il tema la usa |
+| Tasto ASUS (griglia delle app, screenshot di un'area, non disturbare) | le scorciatoie delle impostazioni tastiera di GNOME (`Super+A` e `Stamp` di serie); fumetti delle notifiche con gsettings | il menu delle applicazioni di Plasma, Spectacle, notifiche sospese con `org.freedesktop.Notifications` |
 
 Così su Plasma le modalità del browser (*Schede*, *Trova*) e lo zoom della pagina sanno esattamente quando il browser ha il focus, anche su Wayland. Nelle impostazioni di Plasma non cambia niente per sempre: la luce notturna torna alla tua modalità quando la spegni e lo script di KWin è caricato solo finché il dial è in funzione.
 
@@ -551,22 +629,28 @@ sudo usermod -aG input "$USER"
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=hidraw
 sudo udevadm trigger --name-match=uinput
+sudo udevadm trigger --subsystem-match=hwmon --action=add
+sudo usermod -aG systemd-journal "$USER"
 ```
 
-Poi **esci e rientra dalla sessione** (o riavvia) perché il gruppo `input` venga applicato.
+La riga `hwmon` dà al gruppo `input` gli interruttori delle ventole del driver `asus` (`pwm*_enable`), per la modalità *Ventole*. Il tasto ASUS si legge dal log del kernel, che il tuo utente può leggere se è nel gruppo `wheel`, `adm` o `systemd-journal`: l'ultima riga serve solo se non sei in nessuno dei tre (`install.sh` controlla da solo).
+
+Poi **esci e rientra dalla sessione** (o riavvia) perché i nuovi gruppi vengano applicati.
 
 ### 3. Programma
 
 ```bash
 mkdir -p ~/.local/bin
-cp asus-dial asus-dial-ai asus-dial-ai-app asus-dial-gpu asus-dial-manager asus-dial-welcome asus_dial_*.py ~/.local/bin/
-chmod +x ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-ai-app ~/.local/bin/asus-dial-gpu ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-welcome
+cp asus-dial asus-dial-ai asus-dial-ai-app asus-dial-gpu asus-dial-manager asus-dial-screenshot asus-dial-welcome asus_dial_*.py ~/.local/bin/
+chmod +x ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-ai-app ~/.local/bin/asus-dial-gpu ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-screenshot ~/.local/bin/asus-dial-welcome
 # launcher for the settings app (shows up in the applications menu)
 mkdir -p ~/.local/share/applications
 sed "s#^Exec=.*#Exec=$HOME/.local/bin/asus-dial-manager#" asus-dial-manager.desktop > ~/.local/share/applications/asus-dial-manager.desktop
 # welcome animation at every login
 mkdir -p ~/.config/autostart
 sed "s#^Exec=.*#Exec=$HOME/.local/bin/asus-dial-welcome#" asus-dial-welcome.desktop > ~/.config/autostart/asus-dial-welcome.desktop
+# permette ad asus-dial-screenshot di fare screenshot senza chiedere (archivio permessi del portale del desktop)
+busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore SetPermission sbssas screenshot true screenshot io.github.alexlionbit.AsusDial 1 yes
 ```
 
 Per provarlo subito, da terminale: `~/.local/bin/asus-dial`.
@@ -598,6 +682,7 @@ Apri **ASUS Dial Manager** dal menu delle applicazioni (oppure esegui `asus-dial
 - **Scheda Aspetto:** come appaiono il menu circolare e i messaggi a schermo, con un'anteprima in diretta disegnata dallo stesso codice della manopola. Scegli un **preset** (Predefinito, Vetro, Neon, Arcobaleno ✨, Tramonto, Carta, Halloween 🎃, **Natale 🎄**, **Plasma 💠**, Nero OLED, Foresta, Mezzanotte, Oceano, Sakura, Brace) e regola quello che vuoi: **sfondo** (colore pieno con opacità, una tua **immagine ritagliata**, un **arcobaleno** che gira con scintille oppure la scena di **Halloween 🎃** con fantasmi, tombe, uno scheletro che balla, zucche, pipistrelli, un ragno e ragnatele), **sfocatura** (vetro smerigliato: una foto sfocata di ciò che c'è dietro il menu, scattata quando si apre), colori della fetta selezionata e del testo, **luminescenza**, **riflesso lucido**, **ombra** e **scintille**. **Plasma 💠** riprende Breeze di KDE: su Plasma il menu e i messaggi sono **vero vetro smerigliato** (KWin sfoca quello che c'è dietro, come nei pannelli di Plasma, anche mentre compaiono con lo zoom), con le **icone Breeze** al posto delle emoji, la modalità scelta in grande al centro e i messaggi impaginati come l'OSD di Plasma (icona, testo, barra sottile). Prende colori e colore d'accento dal desktop: *Stile Plasma* segue da solo l'aspetto chiaro o scuro del sistema (cambia appena cambi il desktop), oppure resta *Chiaro* o *Scuro* se lo scegli tu. Funziona anche su GNOME (chiaro/scuro e accento dal portale del desktop).
 - **Scheda Animazioni:** il menu e i messaggi a schermo **compaiono e spariscono in modo fluido**. Scegli l'**effetto** per quando compaiono e per quando se ne vanno (nessuno, dissolvenza, zoom, scorrimento verso l'alto, rimbalzo, rotazione oppure *ventaglio*, un'apertura a lancette), quanto dura ciascuno (0–800 ms; 0 = subito), la **curva di movimento** (morbida, lineare, con sorpasso, elastica, a rimbalzi), se l'evidenziazione **scivola** da una fetta all'altra e la transizione quando cambi scheda in questa app (dissolvenza incrociata, scorrimento, sovrapposizione, scopri…) oppure spegnere le animazioni dell'app. Un'anteprima in loop mostra le tue scelte.
 - **Scheda Generale:** lingua della manopola e dell'app, e tutto ciò che riguarda il **benvenuto** (vedi sotto), con anteprima in diretta.
+- **Scheda Tasto ASUS:** cosa fa il tasto vicino ad Alt Gr (vedi *Il tasto ASUS*), l'app da aprire, **Prova adesso** e, in *Codice del tasto (avanzato)*, il codice che manda il tuo portatile se non è `0x53`.
 
 **Benvenuto all'accesso.** Ogni volta che accedi (4 secondi dopo il caricamento del desktop) un personaggio entra camminando lungo il bordo basso dello schermo, saluta, scrive un messaggio in un fumetto — senza voce e senza suoni —, fa un inchino ed esce (circa 12 secondi). Nella scheda Generale puoi spegnerlo e scegliere: il **personaggio** (umano, robot, scheletro o **un tuo PNG** — viene meglio con lo sfondo trasparente), il suo **colore**, uno **stile arcobaleno** (arcobaleno, personaggio che cambia colore, scintille; è sempre attivo con il tema Arcobaleno), il **messaggio** (`{name}` viene sostituito dal nome; vuoto = messaggio predefinito) e il **nome** da salutare (vuoto = «User»). Con il tema Halloween il personaggio indossa il cappello da strega e compaiono un fantasma, una zucca e dei pipistrelli; con il tema **Natale** indossa un cappello da Babbo Natale e compaiono un albero illuminato, un pupazzo di neve, regali e neve che cade (il menu riceve un anello a bastoncino di zucchero, luci che lampeggiano, palline, agrifoglio e un cappello da Babbo Natale); il fumetto segue i colori del tema. **Riproduci ora sullo schermo** lo esegue subito (`asus-dial-welcome --now`). Lo avvia il desktop con `~/.config/autostart/asus-dial-welcome.desktop`.
 
@@ -625,17 +710,19 @@ Tutto è in cima al file `asus-dial`: nomi e icone delle modalità (`NAMES`, `IC
 - **Retroilluminazione tastiera** usa il demone energia di GNOME o PowerDevil su Plasma (UPower se nessuno dei due risponde); è pensata per la tastiera ASUS con livelli da 0 a 3.
 - **Scala su Plasma.** Il menu è una finestra X11 e GTK 3 le scala solo per numeri interi: al 190% viene disegnato al 200%.
 - La modalità *Arresta* **spegne davvero il computer**: ruota in senso orario fino alla barra piena, poi hai 5 secondi per annullare con un clic o ruotando.
+- **Il tasto ASUS.** Il driver `asus-wmi` del kernel non ha nessun tasto per il suo codice (`0x53`), quindi scrive soltanto `asus_wmi: Unknown key code 0x53` nel log del kernel. La manopola legge quella riga (`journalctl --dmesg --follow`): il tasto funziona mentre il driver della manopola è in esecuzione, un decimo di secondo dopo averlo premuto. Altri modelli possono mandare un altro codice: scrivilo nel Manager (*Tasto ASUS → Codice del tasto*).
 - Il programma è provato su un solo portatile. Se la tua manopola ha un identificativo diverso, cambia `HID_ID` in `asus-dial` (lo trovi con `cat /sys/class/hidraw/hidraw*/device/uevent | grep HID_ID`).
 
 ## Disinstallare
 
 ```bash
 systemctl --user disable --now asus-dial
-rm ~/.config/systemd/user/asus-dial.service ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-welcome ~/.local/bin/asus_dial_config.py ~/.local/bin/asus_dial_theme.py ~/.local/bin/asus_dial_characters.py ~/.local/bin/asus_dial_gpu.py ~/.local/bin/asus_dial_desktop.py ~/.local/bin/asus-dial-gpu ~/.config/environment.d/60-asus-dial-gpu.conf
+rm ~/.config/systemd/user/asus-dial.service ~/.local/bin/asus-dial ~/.local/bin/asus-dial-ai ~/.local/bin/asus-dial-manager ~/.local/bin/asus-dial-screenshot ~/.local/bin/asus-dial-welcome ~/.local/bin/asus_dial_config.py ~/.local/bin/asus_dial_theme.py ~/.local/bin/asus_dial_characters.py ~/.local/bin/asus_dial_gpu.py ~/.local/bin/asus_dial_desktop.py ~/.local/bin/asus-dial-gpu ~/.config/environment.d/60-asus-dial-gpu.conf
 rm -f ~/.local/share/applications/asus-dial-manager.desktop ~/.config/autostart/asus-dial-welcome.desktop
 rm -rf ~/.config/asus-dial ~/.local/share/asus-dial
 rm -f ~/.config/asus-dial.tool ~/.config/asus-dial.night.json ~/.config/asus-dial.lang ~/.config/asus-dial.ai
 sudo rm /etc/udev/rules.d/99-asus-dial.rules
+busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore DeletePermission sss screenshot screenshot io.github.alexlionbit.AsusDial
 # facoltativo, per togliere anche Ollama e i modelli scaricati:
 rm -rf ~/.local/ollama ~/.ollama
 ```

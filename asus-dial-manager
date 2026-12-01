@@ -5,7 +5,9 @@ Turn built-in modes on/off and reorder them, create your own modes that send key
 and pick the language. Changes are written to ~/.config/asus-dial/config.json and the
 driver picks them up by itself within a second.
 """
+import json
 import os
+import socket
 import subprocess
 import sys
 
@@ -14,7 +16,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 import cairo
 import time
 
@@ -130,6 +132,26 @@ STR = {
                   "Impossibile aprire questo file come immagine."),
     "images": ("Images", "Imágenes", "Immagini"),
     "tab_anim": ("Animations", "Animaciones", "Animazioni"),
+    "tab_key": ("ASUS key", "Tecla ASUS", "Tasto ASUS"),
+    "key_hint": ("The key next to Alt Gr with four squares and a plus. Linux has no use for it, so ASUS Dial gives it one: "
+                 "choose what a press does. It can also put the wheel in one of its modes (volume, brightness…).",
+                 "La tecla junto a Alt Gr con cuatro cuadrados y un más. Linux no la usa, así que ASUS Dial le da una función: "
+                 "elige qué hace al pulsarla. También puede poner la rueda en uno de sus modos (volumen, brillo…).",
+                 "Il tasto vicino ad Alt Gr con quattro quadrati e un più. Linux non lo usa, quindi ASUS Dial gli dà una funzione: "
+                 "scegli cosa fa quando lo premi. Può anche mettere la manopola in una delle sue modalità (volume, luminosità…)."),
+    "key_action": ("A press of the key", "Al pulsar la tecla", "Premendo il tasto"),
+    "key_mode": ("Dial mode: {name}", "Modo de la rueda: {name}", "Modalità della manopola: {name}"),
+    "key_app": ("App to open", "App que se abre", "App da aprire"),
+    "key_try": ("Try it now", "Probar ahora", "Prova adesso"),
+    "key_try_fail": ("The ASUS Dial driver is not running.", "El controlador ASUS Dial no está en marcha.",
+                     "Il driver ASUS Dial non è in esecuzione."),
+    "key_code": ("Key code (advanced)", "Código de la tecla (avanzado)", "Codice del tasto (avanzato)"),
+    "key_code_hint": ("Other ASUS laptops may send another code: press the key, look for “asus_wmi: Unknown key code 0x…” "
+                      "in journalctl -k and write the code here.",
+                      "Otros portátiles ASUS pueden enviar otro código: pulsa la tecla, busca “asus_wmi: Unknown key code 0x…” "
+                      "en journalctl -k y escribe el código aquí.",
+                      "Altri portatili ASUS possono mandare un altro codice: premi il tasto, cerca “asus_wmi: Unknown key code 0x…” "
+                      "in journalctl -k e scrivi qui il codice."),
     "anim_in": ("When the menu appears", "Cuando aparece el menú", "Quando il menu compare"),
     "anim_out": ("When the menu goes away", "Cuando el menú desaparece", "Quando il menu se ne va"),
     "anim_type": ("Effect", "Efecto", "Effetto"),
@@ -385,7 +407,8 @@ class Manager(Gtk.Window):
         self.set_title(self.tr("title"))
         self.stack = Gtk.Stack()
         for name, key, builder in (("modes", "tab_modes", self.build_modes_tab), ("look", "tab_look", self.build_look_tab),
-                                   ("anim", "tab_anim", self.build_anim_tab), ("general", "tab_general", self.build_general_tab),
+                                   ("anim", "tab_anim", self.build_anim_tab), ("key", "tab_key", self.build_key_tab),
+                                   ("general", "tab_general", self.build_general_tab),
                                    ("about", "tab_about", self.build_about_tab)):
             self.stack.add_titled(builder(), name, self.tr(key))
         switcher = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.CENTER, margin_top=8)
@@ -856,6 +879,84 @@ class Manager(Gtk.Window):
         path.get_style_context().add_class("dim-label")
         page.pack_end(path, False, False, 0)
         return page
+
+    # ---------------------------------------------------------------- ASUS key
+    def build_key_tab(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, border_width=16)
+        page.pack_start(Gtk.Label(label=self.tr("key_hint"), xalign=0, wrap=True, max_width_chars=90), False, False, 0)
+        k = acfg.key_of(self.cfg)
+        grid = Gtk.Grid(row_spacing=10, column_spacing=12)
+        page.pack_start(grid, False, False, 0)
+
+        grid.attach(Gtk.Label(label=self.tr("key_action"), xalign=0), 0, 0, 1, 1)
+        self.key_combo = Gtk.ComboBoxText(hexpand=True)
+        for action in acfg.KEY_ACTIONS:
+            self.key_combo.append(action, acfg.KEY_ACTION_NAMES[action][LI[self.lang]])
+        for mode_id, _enabled in acfg.all_modes(self.cfg):
+            icon, name, _kind = self.mode_info(mode_id)
+            self.key_combo.append("mode:" + mode_id, self.tr("key_mode").format(name=f"{icon} {name}"))
+        if not self.key_combo.set_active_id(k["action"]):
+            self.key_combo.set_active_id("apps")
+        grid.attach(self.key_combo, 1, 0, 1, 1)
+
+        grid.attach(Gtk.Label(label=self.tr("key_app"), xalign=0), 0, 1, 1, 1)
+        store = Gtk.ListStore(str, str, Gio.Icon)  # desktop file id, name, icon
+        apps = [a for a in Gio.AppInfo.get_all() if a.should_show() and a.get_id()]
+        for a in sorted(apps, key=lambda a: a.get_display_name().lower()):
+            store.append([a.get_id(), a.get_display_name(), a.get_icon()])
+        self.key_app = Gtk.ComboBox(model=store, id_column=0, hexpand=True)
+        icon_cell, name_cell = Gtk.CellRendererPixbuf(), Gtk.CellRendererText()
+        self.key_app.pack_start(icon_cell, False)
+        self.key_app.add_attribute(icon_cell, "gicon", 2)
+        self.key_app.pack_start(name_cell, True)
+        self.key_app.add_attribute(name_cell, "text", 1)
+        if k["app"]:
+            self.key_app.set_active_id(k["app"])
+        self.key_app.set_sensitive(k["action"] == "app")
+        grid.attach(self.key_app, 1, 1, 1, 1)
+        self.key_combo.connect("changed", self.on_key_action)
+        self.key_app.connect("changed", lambda c: self.set_key("app", c.get_active_id() or ""))
+
+        try_btn = Gtk.Button(label=self.tr("key_try"), halign=Gtk.Align.START)
+        try_btn.connect("clicked", lambda *_: self.try_key())
+        page.pack_start(try_btn, False, False, 0)
+
+        adv = Gtk.Expander(label=self.tr("key_code"))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, border_width=6)
+        code = Gtk.Entry(text=f"0x{k['code']:02x}", halign=Gtk.Align.START, width_chars=8)
+        code.connect("changed", lambda e: self.set_key("code", e.get_text().strip()))
+        box.pack_start(code, False, False, 0)
+        note = Gtk.Label(label=self.tr("key_code_hint"), xalign=0, wrap=True, max_width_chars=90)
+        note.get_style_context().add_class("dim-label")
+        box.pack_start(note, False, False, 0)
+        adv.add(box)
+        page.pack_start(adv, False, False, 0)
+        return page
+
+    def on_key_action(self, combo):
+        action = combo.get_active_id() or "apps"
+        self.set_key("action", action)
+        self.key_app.set_sensitive(action == "app")
+
+    def set_key(self, key, value):
+        self.cfg.setdefault("key", {})[key] = value
+        self.save()
+
+    def try_key(self):
+        """Asks the running driver to do what the key does, with the action picked here (it may not have reloaded yet)."""
+        path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "asus-dial.sock")
+        try:
+            c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            c.settimeout(6)
+            c.connect(path)
+            c.sendall(json.dumps({"do": "key", "args": {"action": self.key_combo.get_active_id() or "apps"}}).encode())
+            c.shutdown(socket.SHUT_WR)
+            reply = json.loads(c.makefile().readline())
+            c.close()
+        except (OSError, ValueError):
+            reply = {"ok": False}
+        if not reply.get("ok"):
+            self.message(self.tr("key_try_fail") + (f"\n{reply['error']}" if reply.get("error") else ""))
 
     # ---------------------------------------------------------------- animations
     TRANSITIONS = {"none": "NONE", "crossfade": "CROSSFADE", "slide": "SLIDE_LEFT_RIGHT", "slide-up": "SLIDE_UP_DOWN",

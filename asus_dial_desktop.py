@@ -239,6 +239,32 @@ class Desktop:
     def set_touchpad(self, on):
         return False
 
+    # --- what the ASUS key does differently on each desktop ---
+    def show_apps(self):
+        """Opens the desktop's list of all the apps by itself; False when the dial has to press apps_shortcut() instead."""
+        return False
+
+    def apps_shortcut(self):
+        return "<Super>a"
+
+    def overview_active(self):
+        """True while the desktop shows its overview (where the app grid lives), so the key can close it again."""
+        return False
+
+    def screenshot_area(self):
+        """Starts picking an area of the screen to capture; False when the dial has to press screenshot_shortcut() instead."""
+        return False
+
+    def screenshot_shortcut(self):
+        return "Print"
+
+    # --- do not disturb: True / False, None where the desktop has no such switch ---
+    def dnd(self):
+        return None
+
+    def set_dnd(self, on):
+        return False
+
     # --- focused window: X11 windows tell their class and title through xprop ---
     @staticmethod
     def _x_active(prop):
@@ -270,11 +296,43 @@ class GnomeDesktop(Desktop):
         self.mag_apps = self._settings("org.gnome.desktop.a11y.applications")
         self.mag = self._settings("org.gnome.desktop.a11y.magnifier")
         self.touchpad = self._settings("org.gnome.desktop.peripherals.touchpad")
+        self.notifications = self._settings("org.gnome.desktop.notifications")
+        self.shell_keys = self._settings("org.gnome.shell.keybindings")
 
     @staticmethod
     def _settings(schema):
         src = Gio.SettingsSchemaSource.get_default()
         return Gio.Settings.new(schema) if src and src.lookup(schema, True) else None
+
+    def _shortcut(self, key, default):
+        """The first accelerator GNOME Shell has for one of its actions ("<Super>a"), so a changed shortcut still works."""
+        s = self.shell_keys
+        if s is None or not s.props.settings_schema.has_key(key):
+            return default
+        return next((a for a in s.get_strv(key) if a), default)
+
+    def apps_shortcut(self):
+        return self._shortcut("toggle-application-view", "<Super>a")
+
+    def overview_active(self):
+        try:
+            return bool(self.prop("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive"))
+        except GLib.Error:
+            return False
+
+    def screenshot_shortcut(self):
+        return self._shortcut("show-screenshot-ui", "Print")  # GNOME's own screenshot UI: area, screen or window
+
+    # do not disturb = the notification banners switched off, the same switch as the one in the clock menu
+    def dnd(self):
+        return None if self.notifications is None else not self.notifications.get_boolean("show-banners")
+
+    def set_dnd(self, on):
+        if self.notifications is None:
+            return False
+        self.notifications.set_boolean("show-banners", not on)
+        Gio.Settings.sync()
+        return True
 
     def _power(self, method, args):
         return self.bus.call_sync("org.gnome.SettingsDaemon.Power", "/org/gnome/SettingsDaemon/Power",
@@ -410,7 +468,44 @@ class KdeDesktop(Desktop):
         super().__init__(bus)
         self.focus = None  # (resource class, caption) told by the KWin script; None until it has spoken
         self.zoom_steps = 0  # KWin's zoom has no "get": the dial counts its own steps from 1×
+        self.dnd_cookie = 0  # the notification server's cookie while the dial holds do not disturb
         self._serve_focus()
+
+    # --- ASUS key: the application launcher, Spectacle, do not disturb ---
+    def show_apps(self):
+        try:
+            self.call("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "activateLauncherMenu")
+            return True
+        except GLib.Error:
+            return False
+
+    def screenshot_area(self):
+        if not shutil.which("spectacle"):
+            return False
+        subprocess.Popen(["spectacle", "--region"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return True
+
+    NOTIFICATIONS = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications")
+
+    def dnd(self):
+        if self.dnd_cookie:
+            return True
+        try:
+            return bool(self.prop(*self.NOTIFICATIONS, "Inhibited"))
+        except GLib.Error:
+            return None
+
+    def set_dnd(self, on):
+        """Plasma keeps do not disturb on while an app holds an inhibition (until it lets go or quits)."""
+        try:
+            if on and not self.dnd_cookie:
+                self.dnd_cookie = self.call(*self.NOTIFICATIONS, "Inhibit", GLib.Variant("(ssa{sv})", ("asus-dial-manager", "ASUS key", {})), "(u)")[0]
+            elif not on and self.dnd_cookie:
+                self.call(*self.NOTIFICATIONS, "UnInhibit", GLib.Variant("(u)", (self.dnd_cookie,)))
+                self.dnd_cookie = 0
+            return True
+        except GLib.Error:
+            return False
 
     # --- the KWin script that reports the focused window ---
     def _serve_focus(self):

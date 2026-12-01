@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""asus-dial-screenshot: a picture of the whole screen, with no dialog, through the desktop portal.
+
+    asus-dial-screenshot [FILE]
+
+FILE defaults to ~/Pictures/Screenshots/ASUS Dial <date>.png; the path is printed when the picture is saved.
+It introduces itself to the portal as ASUS Dial (io.github.alexlionbit.AsusDial), the app that install.sh allows to take
+screenshots without asking. Handy for bug reports: what the dial shows on screen, the way it really looks.
+"""
+import datetime
+import os
+import shutil
+import sys
+import urllib.parse
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+APP_ID = "io.github.alexlionbit.AsusDial"
+PORTAL = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
+TIMEOUT_S = 20
+
+
+def default_path():
+    pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser("~/Pictures")
+    folder = os.path.join(pictures, "Screenshots")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, datetime.datetime.now().strftime("ASUS Dial %Y-%m-%d %H-%M-%S.png"))
+
+
+def screenshot(out):
+    """Saves the screen to out. Returns None when it worked, otherwise why not."""
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    try:  # must come before any other portal call on this connection
+        bus.call_sync(*PORTAL, "org.freedesktop.host.portal.Registry", "Register", GLib.Variant("(sa{sv})", (APP_ID, {})),
+                      None, Gio.DBusCallFlags.NONE, 3000, None)
+    except GLib.Error:
+        pass  # portals older than 1.19 have no registry: they may ask the user instead
+    token = f"asusdial{os.getpid()}"
+    handle = f"/org/freedesktop/portal/desktop/request/{bus.get_unique_name()[1:].replace('.', '_')}/{token}"
+    loop, result = GLib.MainLoop(), {}
+
+    def on_response(_conn, _sender, _path, _iface, _signal, params):
+        result["code"], result["res"] = params.unpack()
+        loop.quit()
+
+    bus.signal_subscribe(PORTAL[0], "org.freedesktop.portal.Request", "Response", handle, None, Gio.DBusSignalFlags.NONE, on_response)
+    try:
+        bus.call_sync(*PORTAL, "org.freedesktop.portal.Screenshot", "Screenshot",
+                      GLib.Variant("(sa{sv})", ("", {"handle_token": GLib.Variant("s", token), "interactive": GLib.Variant("b", False)})),
+                      GLib.VariantType("(o)"), Gio.DBusCallFlags.NONE, -1, None)
+    except GLib.Error as e:
+        return f"no screenshot portal ({e.message})"
+    GLib.timeout_add_seconds(TIMEOUT_S, loop.quit)
+    loop.run()
+    if "code" not in result:
+        return "no answer from the portal (is it asking for permission? run install.sh again)"
+    uri = result["res"].get("uri", "")
+    if result["code"] != 0 or not uri:
+        return "the portal refused (run install.sh again to allow ASUS Dial to take screenshots)"
+    shutil.move(urllib.parse.unquote(urllib.parse.urlparse(uri).path), out)
+    return None
+
+
+def main():
+    out = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else default_path()
+    err = screenshot(out)
+    if err:
+        print(f"asus-dial-screenshot: {err}", file=sys.stderr)
+        return 1
+    print(out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

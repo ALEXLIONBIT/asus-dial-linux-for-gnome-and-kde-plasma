@@ -11,7 +11,7 @@ them ourselves:
   * long press: opens the radial menu; rotate to pick a tool, then click to
     confirm (or hold, rotate and release)
 """
-import argparse, fcntl, glob, json, math, os, random, struct, subprocess, sys, time
+import argparse, fcntl, glob, json, math, os, random, re, struct, subprocess, sys, time
 
 import gi
 gi.require_version("Gtk", "3.0")
@@ -130,6 +130,15 @@ STR = {
     "gpu_failed": ("🎮 Could not save the GPU choice", "🎮 No se pudo guardar la GPU", "🎮 Impossibile salvare la scelta della GPU"),
     "gpu_integrated": ("integrated", "integrada", "integrata"),
     "gpu_dedicated": ("dedicated", "dedicada", "dedicata"),
+    "mic_on": ("🎙 Microphone on", "🎙 Micrófono activado", "🎙 Microfono attivo"),
+    "mic_off": ("🎙 Microphone muted", "🎙 Micrófono silenciado", "🎙 Microfono muto"),
+    "mic_na": ("🎙 No microphone found", "🎙 No se encontró ningún micrófono", "🎙 Nessun microfono trovato"),
+    "dnd_on": ("🔕 Do not disturb on", "🔕 No molestar activado", "🔕 Non disturbare attivo"),
+    "dnd_off": ("🔔 Notifications on", "🔔 Notificaciones activadas", "🔔 Notifiche attive"),
+    "dnd_na": ("🔕 Do not disturb not available", "🔕 No molestar no disponible", "🔕 Non disturbare non disponibile"),
+    "app_open": ("🚀 {name}", "🚀 {name}", "🚀 {name}"),
+    "app_none": ("🚀 Choose the app in the Manager", "🚀 Elige la app en el Manager", "🚀 Scegli l'app nel Manager"),
+    "app_failed": ("🚀 Could not open {name}", "🚀 No se pudo abrir {name}", "🚀 Impossibile aprire {name}"),
 }
 TIMER_MESSAGES_L = {
     "en": ("Timer expired!", "Completed!", "Finished!", "BOO!"),
@@ -220,6 +229,13 @@ ROBOT_ANIM_S, ROBOT_OPEN_AT_S = 2.9, 2.2
 RICK_ANIM_S = 3.4  # length of the divine animation
 RICK_OPEN_AT_S = 2.55  # when, during the white flash, the browser is opened
 RICK_SOUND = "/usr/share/sounds/freedesktop/stereo/complete.oga"
+# ASUS key (see Dial.start_key_listener): the kernel log is followed for the line asus-wmi writes on each press
+KEY_LOG_CMD = ["journalctl", "--dmesg", "--follow", "--lines=0", "--output=cat"]
+KEY_LOG_RE = re.compile(r"asus_wmi: Unknown key code (0x[0-9a-fA-F]+)")
+KEY_DEBOUNCE_S = 0.1  # presses come at most ~6 per second; anything closer is the same press
+KEY_LOG_RETRY_S = 5
+GTK_MODS = {"super": "super", "meta": "super", "mod4": "super", "primary": "ctrl", "control": "ctrl", "ctrl": "ctrl",
+            "shift": "shift", "alt": "alt", "mod1": "alt"}  # GTK accelerator modifiers ("<Super>a") -> acfg.parse_combo names
 
 
 def _IOW(nr, size):
@@ -1048,6 +1064,8 @@ class Dial:
         self.watch_id = 0
         self.connect_hid()
         self.start_api()
+        self.key_proc, self.key_buf, self.key_last = None, b"", 0.0
+        self.start_key_listener()
 
     # --- config file (written by asus-dial-manager; reloaded by itself when it changes) ---
     @staticmethod
@@ -1653,18 +1671,20 @@ class Dial:
         pre, lvl, post = text.split("|", 2)  # the level name is drawn in its own colour (MAX: rainbow)
         self.show_label([(pre, None), (lvl, AI_LEVEL_COLORS[self.ai_level]), (post, None)], self.ai_level / (len(AI_LEVELS) - 1))
 
-    def ai_start(self):
+    def ai_start(self, voice=False):
         if self.ai_busy:
             return
         self.ai_busy = True
         name = self.ai_level_name() or AI_LEVEL_NAMES[_lang[0]][self.ai_level]
         self.robot_win.play(make_robot_draw(L("robot_hi", name=name)), ROBOT_ANIM_S, size=(560, 520), fps=30,
                             on_done=lambda: setattr(self, "ai_busy", False))
-        GLib.timeout_add(int(ROBOT_OPEN_AT_S * 1000), self.ai_open_app)
+        GLib.timeout_add(int(ROBOT_OPEN_AT_S * 1000), lambda: self.ai_open_app(voice))
 
-    def ai_open_app(self):
+    def ai_open_app(self, voice=False):
         arg = AI_LEVELS[self.ai_level][0]
         if ai_tell_app("open " + arg):  # already running: it just comes forward with this model
+            if voice:
+                ai_tell_app("voice")
             return False
         script = os.path.join(os.path.dirname(os.path.realpath(__file__)), AI_SCRIPT)
         if not os.path.exists(script):
@@ -1673,7 +1693,7 @@ class Dial:
             # the dial itself runs on X11 (GDK_BACKEND=x11); the chat must not inherit it, or the desktop cannot tell which launcher
             # (name, icon) the window belongs to
             env = {k: v for k, v in os.environ.items() if k != "GDK_BACKEND"}
-            subprocess.Popen([script, "--model", arg], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
+            subprocess.Popen([script, "--model", arg] + (["--voice"] if voice else []), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
         except OSError:
             self.show_label(L("ai_no_terminal"))
         return False
@@ -1807,15 +1827,18 @@ class Dial:
         d = self.fan_hwmon()
         if not d:
             return "fan_na"
-        try:
-            for path in sorted(glob.glob(d + "/pwm[0-9]_enable")):
+        done, denied = 0, False
+        for path in sorted(glob.glob(d + "/pwm[0-9]_enable")):  # each fan on its own: some firmwares refuse one (the GPU fan, with EIO)
+            try:
                 with open(path, "w") as f:
                     f.write("0" if level == "max" else "2")
-        except PermissionError:
-            return "fan_perm"
-        except OSError:
-            if level == "max":
-                return "fan_na"
+                done += 1
+            except PermissionError:
+                denied = True
+            except OSError:
+                pass
+        if not done and level == "max":
+            return "fan_perm" if denied else "fan_na"
         prof = FAN_PROFILE[level]
         if prof in self.desk.power_profiles() and self.desk.power_profile() != prof:
             self.desk.set_power_profile(prof)
@@ -1845,8 +1868,8 @@ class Dial:
                     name = f.read().strip().replace("_fan", "").upper()
             except (OSError, ValueError):
                 continue
-            out.append(f"{name} {rpm} rpm")
-        return " · ".join(out)
+            out.append(f"{name} {rpm}")
+        return " · ".join(out) + " rpm" if out else ""
 
     def show_fan(self):
         level = self.fan_level()
@@ -2069,6 +2092,160 @@ class Dial:
         self.show_label(L("prev_window"))
 
     # --- API: everything the wheel can do, by name (the AI app calls it; one JSON line in, one JSON line out) ---
+    # --- ASUS key: the key next to Alt Gr with four squares and a plus. asus-wmi has no key code for it, so a press makes
+    # no input event at all, only the kernel log line "asus_wmi: Unknown key code 0x53": the dial follows the kernel log
+    # (journalctl, readable by the wheel / adm / systemd-journal groups) and runs the action chosen in the manager ---
+    def start_key_listener(self):
+        try:
+            self.key_proc = subprocess.Popen(KEY_LOG_CMD, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        except OSError as e:
+            print(f"asus-dial: ASUS key not available ({e})", file=sys.stderr)
+            return False
+        fd = self.key_proc.stdout.fileno()
+        os.set_blocking(fd, False)
+        GLib.io_add_watch(fd, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.on_key_log)
+        return False
+
+    def on_key_log(self, fd, _cond):
+        try:
+            chunk = os.read(fd, 65536)
+        except BlockingIOError:
+            return True
+        except OSError:
+            chunk = b""
+        if not chunk:  # journalctl has ended (the journal was restarted, ...): follow the log again in a while
+            self.key_proc.stdout.close()
+            self.key_proc.wait()
+            self.key_buf = b""
+            GLib.timeout_add_seconds(KEY_LOG_RETRY_S, self.start_key_listener)
+            return False
+        *lines, self.key_buf = (self.key_buf + chunk).split(b"\n")
+        code = acfg.key_of(self.cfg)["code"]
+        for line in lines:
+            m = KEY_LOG_RE.search(line.decode(errors="replace"))
+            if m and int(m.group(1), 16) == code:
+                self.asus_key()
+        return True
+
+    def asus_key(self):
+        now = time.monotonic()
+        if now - self.key_last < KEY_DEBOUNCE_S:
+            return
+        self.key_last = now
+        try:
+            self.run_key_action(acfg.key_of(self.cfg)["action"])
+        except (ValueError, OSError, GLib.Error, subprocess.SubprocessError) as e:
+            print(f"asus-dial: ASUS key: {e}", file=sys.stderr)
+
+    def run_key_action(self, action):
+        """One of acfg.KEY_ACTIONS, or "mode:<id>" to put the wheel in a mode (built-in id or custom:<id>)."""
+        if action.startswith("mode:"):
+            return self.key_mode(action[5:])
+        fn = {"apps": self.key_apps, "ai_voice": self.key_ai_voice, "screenshot": self.key_screenshot, "mic": self.key_mic,
+              "dnd": self.key_dnd, "power": self.key_power, "app": self.key_app}.get(action)
+        if fn is None:
+            raise ValueError(f"unknown key action: {action}")
+        return fn()
+
+    def press_accel(self, accel, fallback):
+        """Press a GTK-style shortcut ("<Super>a", "Print") with the virtual keyboard."""
+        mods = re.findall(r"<(\w+)>", accel)
+        key = re.sub(r"<\w+>", "", accel).strip().lower()
+        try:
+            mods_codes, key_code = acfg.parse_combo("+".join([GTK_MODS[m.lower()] for m in mods] + [key]))
+        except (KeyError, ValueError):
+            mods_codes, key_code = acfg.parse_combo(fallback)
+        self.ui.combo(mods_codes, key_code)
+
+    def key_apps(self):
+        """The list of all the apps; a second press closes it (on GNOME the shortcut again would only go back to the overview)."""
+        if self.desk.show_apps():
+            pass
+        elif self.desk.overview_active():
+            self.ui.combo([], acfg.MOD_NAMES["super"])  # Super alone leaves the overview, app grid included
+        else:
+            self.press_accel(self.desk.apps_shortcut(), "super+a")
+        return {"key_action": "apps"}
+
+    def key_screenshot(self):
+        if not self.desk.screenshot_area():
+            self.press_accel(self.desk.screenshot_shortcut(), "print")
+        return {"key_action": "screenshot"}
+
+    def key_ai_voice(self):
+        if not ai_tell_app("voice"):  # not open yet: the robot wakes it up, straight in voice mode
+            self.ai_start(voice=True)
+        return {"key_action": "ai_voice"}
+
+    def key_mic(self):
+        src = "@DEFAULT_AUDIO_SOURCE@"
+        try:
+            subprocess.run(["wpctl", "set-mute", src, "toggle"], timeout=3, check=True, capture_output=True)
+            out = subprocess.run(["wpctl", "get-volume", src], capture_output=True, text=True, timeout=3).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        if not out.startswith("Volume"):
+            self.show_label(L("mic_na"))
+            return {"key_action": "mic", "mic_muted": None}
+        muted = "MUTED" in out
+        self.show_label(L("mic_off" if muted else "mic_on"))
+        return {"key_action": "mic", "mic_muted": muted}
+
+    def key_dnd(self):
+        on = self.desk.dnd()
+        if on is None or not self.desk.set_dnd(not on):
+            self.show_label(L("dnd_na"))
+            return {"key_action": "dnd", "dnd": None}
+        now = self.desk.dnd()
+        self.show_label(L("dnd_on" if now else "dnd_off"))
+        return {"key_action": "dnd", "dnd": now}
+
+    def fan_writable(self):
+        d = self.fan_hwmon()
+        return bool(d) and all(os.access(p, os.W_OK) for p in glob.glob(d + "/pwm[0-9]_enable"))
+
+    def key_power(self):
+        """Fans and power together where the fans can be driven (quiet → normal → maximum), else the power profile alone."""
+        if self.fan_writable():
+            self.fan_step(1, wrap=True)
+            return {"key_action": "power", "fan": self.fan_level(), "power_profile": self.desk.power_profile()}
+        self.profile_step(1, wrap=True)
+        return {"key_action": "power", "power_profile": self.desk.power_profile()}
+
+    def key_app(self):
+        app_id = acfg.key_of(self.cfg)["app"]
+        try:
+            info = Gio.DesktopAppInfo.new(app_id) if app_id else None
+        except TypeError:
+            info = None
+        if info is None:
+            self.show_label(L("app_none"))
+            return {"key_action": "app", "app": None}
+        ctx = Gio.AppLaunchContext()
+        ctx.unsetenv("GDK_BACKEND")  # the dial runs on X11; the app must start on the desktop's own backend
+        try:
+            info.launch([], ctx)
+        except GLib.Error:
+            self.show_label(L("app_failed", name=info.get_name()))
+            return {"key_action": "app", "app": None}
+        self.show_label(L("app_open", name=info.get_name()))
+        return {"key_action": "app", "app": app_id}
+
+    def key_mode(self, mode_id):
+        if mode_id.startswith("custom:"):
+            ids = [c["id"] for c in _custom]
+            if mode_id[7:] not in ids:
+                raise ValueError(f"no custom mode {mode_id[7:]}")
+            tool = CUSTOM_BASE + ids.index(mode_id[7:])
+        elif mode_id in ID_TO_TOOL:
+            tool = ID_TO_TOOL[mode_id]
+        else:
+            raise ValueError(f"unknown mode {mode_id}")
+        self.set_tool(tool)
+        self.save_tool()
+        self.show_label(f"{ticon(tool)} {tname(tool)}")
+        return {"key_action": "mode", "dial_mode": mode_id}
+
     def start_api(self):
         try:
             os.remove(API_SOCKET)
@@ -2330,6 +2507,10 @@ class Dial:
 
     def api_lock(self, _a):
         subprocess.run(["loginctl", "lock-session"], timeout=5)
+
+    def api_key(self, a):
+        """What a press of the ASUS key does: the action set in the manager, or {"action": ...} to try another one."""
+        return self.run_key_action(str(a.get("action") or acfg.key_of(self.cfg)["action"]))
 
     def api_mode(self, a):
         """Puts the wheel in one of its modes (volume, brightness, zoom, ...), as the radial menu does."""

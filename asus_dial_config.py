@@ -150,6 +150,36 @@ def sensitivity(cfg):
         return SENSITIVITY_DEFAULT
 
 
+# The ASUS key next to Alt Gr (four squares, one of them a plus). The asus-wmi driver has no key code for it, so a press
+# only reaches the kernel log ("asus_wmi: Unknown key code 0x53"): the driver follows that log and runs the action chosen
+# here. "mode:<id>" puts the wheel in one of its modes instead (a built-in id or "custom:<id>").
+KEY_ACTIONS = ("apps", "ai_voice", "screenshot", "mic", "dnd", "power", "app")
+KEY_ACTION_NAMES = {
+    "apps": ("App grid", "Cuadrícula de apps", "Griglia delle app"),
+    "ai_voice": ("Dial AI in voice mode", "Dial AI en modo voz", "Dial AI a voce"),
+    "screenshot": ("Screenshot of an area", "Captura de un área", "Screenshot di un'area"),
+    "mic": ("Microphone mute / unmute", "Silenciar / activar el micrófono", "Microfono muto / attivo"),
+    "dnd": ("Do not disturb on / off", "No molestar sí / no", "Non disturbare sì / no"),
+    "power": ("Power and fans: saver → balanced → performance", "Energía y ventiladores: ahorro → equilibrado → rendimiento",
+              "Energia e ventole: risparmio → bilanciato → prestazioni"),
+    "app": ("Open an app of your choice", "Abrir una app a elegir", "Apri un'app a scelta"),
+}
+KEY_DEFAULT_CODE = 0x53
+
+
+def key_of(cfg):
+    """The ASUS key settings, checked: {"action": one of KEY_ACTIONS or "mode:<id>", "app": desktop file id, "code": int}."""
+    k = cfg.get("key") if isinstance(cfg.get("key"), dict) else {}
+    action = str(k.get("action") or "apps")
+    if action not in KEY_ACTIONS and not action.startswith("mode:"):
+        action = "apps"
+    try:
+        code = int(str(k.get("code") or KEY_DEFAULT_CODE), 0)
+    except ValueError:
+        code = KEY_DEFAULT_CODE
+    return {"action": action, "app": str(k.get("app") or ""), "code": code}
+
+
 DEFAULT_CONFIG = {
     "version": 1,
     "sensitivity": SENSITIVITY_DEFAULT,
@@ -158,6 +188,7 @@ DEFAULT_CONFIG = {
     "welcome": {"enabled": True, "character": "human", "color": "#4080ff", "rainbow": False, "image": "", "message": "", "name": ""},
     "theme": {},
     "animation": {},
+    "key": {"action": "apps", "app": "", "code": "0x53"},  # the ASUS key, see KEY_ACTIONS
 }
 
 

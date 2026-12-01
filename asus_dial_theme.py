@@ -339,12 +339,15 @@ def draw_transition(cr, kind, p, ease_name, w, h, cx, cy, draw, osd=False):
     cr.restore()
 
 
-def text(cr, s, size, x, y, center=True, bold=False):
-    """Pango text (glyph fallback for emoji); y is the vertical centre."""
+def text(cr, s, size, x, y, center=True, bold=False, max_w=None):
+    """Pango text (glyph fallback for emoji); y is the vertical centre. Text wider than max_w gets a smaller font, never cut."""
     layout = PangoCairo.create_layout(cr)
     layout.set_font_description(Pango.FontDescription(f"Sans {'Bold ' if bold else ''}{size}"))
     layout.set_text(s, -1)
     w, h = layout.get_pixel_size()
+    if max_w and w > max_w:
+        layout.set_font_description(Pango.FontDescription(f"Sans {'Bold ' if bold else ''}{max(8.0, size * max_w / w):.1f}"))
+        w, h = layout.get_pixel_size()
     cr.move_to(x - w / 2 if center else x, y - h / 2)
     PangoCairo.show_layout(cr, layout)
 
@@ -1103,7 +1106,7 @@ def _osd_body(cr, theme, label, value, t, backdrop):
     if isinstance(label, list):
         text_segments(cr, label, 15, x0 + 24, y0 + (34 if has_bar else h / 2), tc, t)
     else:
-        text(cr, label, 15, tx, y0 + (34 if has_bar else h / 2), center=False)
+        text(cr, label, 15, tx, y0 + (34 if has_bar else h / 2), center=False, max_w=x0 + w - 24 - tx)
     if has_bar and pal:  # Plasma's OSD: a thin rounded trough with the accent inside
         v = max(0.0, min(1.0, value))
         bw = x0 + w - 24 - tx
