@@ -78,12 +78,15 @@ def _plasma_x11_scale():
 def overlay_env():
     """Variables a program that draws on-screen overlays (the dial's menu and messages, the welcome) sets before GTK starts.
 
-    Overlays run on X11: Wayland lets no app place its window or keep it above the others. GNOME scales X11 windows by
-    itself; Plasma can show them at the screen's real resolution, and GTK 3 then needs GDK_SCALE (a whole number) to draw
-    the overlays as big as on GNOME."""
-    if "kde" not in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
+    Overlays run on X11 (XWayland) on GNOME and on Plasma alike: Wayland lets no app place its window or keep it above the
+    others. On GNOME a Wayland overlay is even worse: it becomes an ordinary window that Mutter puts in the middle of the
+    screen, with an unknown app (a warning icon) in the dash. GNOME scales X11 windows by itself; Plasma can show them at
+    the screen's real resolution, and GTK 3 then needs GDK_SCALE (a whole number) to draw the overlays as big as on GNOME."""
+    if not os.environ.get("DISPLAY"):  # no XWayland in this session: stay on Wayland rather than fail to open a window
         return {}
     env = {"GDK_BACKEND": "x11"}
+    if "kde" not in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
+        return env
     scale = round(_plasma_x11_scale()) if not os.environ.get("GDK_SCALE") else 1
     if scale > 1:
         env["GDK_SCALE"] = str(scale)
