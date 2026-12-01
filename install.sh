@@ -17,7 +17,7 @@ cp systemd/asus-dial.service "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
 systemctl --user enable asus-dial
 systemctl --user restart asus-dial || true
-if [ ! -e /etc/udev/rules.d/99-asus-dial.rules ]; then
+if ! cmp -s udev/99-asus-dial.rules /etc/udev/rules.d/99-asus-dial.rules; then
   echo "Permissions (sudo, once):"
   sudo cp udev/99-asus-dial.rules /etc/udev/rules.d/
   echo uinput | sudo tee /etc/modules-load.d/uinput.conf >/dev/null
@@ -25,6 +25,7 @@ if [ ! -e /etc/udev/rules.d/99-asus-dial.rules ]; then
   sudo usermod -aG input "$USER"
   sudo udevadm control --reload-rules
   sudo udevadm trigger --subsystem-match=hidraw
+  sudo udevadm trigger --subsystem-match=hwmon --action=add
   echo "Done. Log out and back in once so the 'input' group takes effect."
 fi
 echo "Installed. Open 'ASUS Dial AI' or 'ASUS Dial Manager' from the applications menu."

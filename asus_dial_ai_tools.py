@@ -52,15 +52,16 @@ and use none when the user is just talking.
 - suspend {}   (put the PC to sleep after 3 seconds)
 - touchpad {"state": "on|off|toggle"}
 - power_profile {"state": "power-saver|balanced|performance"}   (the energy mode of the PC)
-- mode {"name": "scroll|volume|brightness|zoom|video|tabs|arrows|dice|timer|speed|night|windows|find|keylight|language|ai|gpu|profile|touchpad"}   (what the dial wheel does)
+- fan {"level": "quiet|normal|max"}   (the PC's fans: quiet, normal, or full speed)
+- mode {"name": "scroll|volume|brightness|zoom|video|tabs|arrows|dice|timer|speed|night|windows|find|keylight|language|ai|gpu|profile|touchpad|fan"}   (what the dial wheel does)
 - status {}   (current volume, brightness, ...)"""
 
-_ACTION_WORDS = re.compile(r"touchpad|trackpad|risparmio|ahorro|power saver|prestazion|performance|rendimiento|bilanciat|balanced|equilibrado|volum|audio|suono|sound|sonido|luminos|bright|brillo|zoom|ingrand|rimpicc|scorri|scroll|scheda|schede|tab\b|pestana|timer|temporizador|"
+_ACTION_WORDS = re.compile(r"ventol|ventil|\bfans?\b|touchpad|trackpad|risparmio|ahorro|power saver|prestazion|performance|rendimiento|bilanciat|balanced|equilibrado|volum|audio|suono|sound|sonido|luminos|bright|brillo|zoom|ingrand|rimpicc|scorri|scroll|scheda|schede|tab\b|pestana|timer|temporizador|"
                           r"luce|night|luz|sospen|suspen|stand ?by|dormire|sleep|retroillumin|tastiera|keyboard|teclado|finestra|window|ventana|dado|dice|gpu|scheda video|blocca|lock|"
                           r"pausa|pause|play|riproduc|traccia|canzone|song|track|musica|music|rotella|manopola|dial|rueda|muto|mute|silenz|schermo|screen|pantalla")
 _CALL = re.compile(r"\[\[\s*([a-z_]+)\s*(\{.*?\})?\s*\]\]", re.S)
 TOOL_NAMES = {"volume", "brightness", "zoom", "scroll", "media", "tab", "timer", "night_light", "keyboard_light", "windows", "find",
-              "dice", "gpu", "lock", "suspend", "mode", "status", "language", "power_profile", "touchpad"}
+              "dice", "gpu", "lock", "suspend", "mode", "status", "language", "power_profile", "touchpad", "fan"}
 
 
 def maybe_action(text):
@@ -132,6 +133,9 @@ SAY = {
     "touchpad_on": ("Touchpad on.", "Touchpad activado.", "Touchpad attivo."),
     "touchpad_off": ("Touchpad off.", "Touchpad desactivado.", "Touchpad disattivato."),
     "power_profile": ("Power mode: {power_profile}.", "Modo de energía: {power_profile}.", "Profilo energetico: {power_profile}."),
+    "fan_quiet": ("Fans set to quiet.", "Ventiladores en modo silencioso.", "Ventole silenziose."),
+    "fan_normal": ("Fans set to normal.", "Ventiladores en modo normal.", "Ventole normali."),
+    "fan_max": ("Fans at maximum.", "Ventiladores al máximo.", "Ventole al massimo."),
     "suspend": ("Going to sleep in 3 seconds.", "Me suspendo en 3 segundos.", "Sospendo il PC tra 3 secondi."),
     "lock": ("Screen locked.", "Pantalla bloqueada.", "Schermo bloccato."),
     "mode": ("Dial mode: {dial_mode}.", "Modo de la rueda: {dial_mode}.", "Modalità della rotella: {dial_mode}."),
@@ -155,6 +159,8 @@ def _sentence(name, res, lang):
         return _say("zoom", lang, **res) if res.get("zoom") else _say("zoom_plain", lang)
     if name == "timer":
         return _say("timer", lang, **res) if "minutes" in res else _say("timer_cancel", lang)
+    if name == "fan" and res.get("fan"):
+        return _say("fan_" + res["fan"], lang)
     if name == "touchpad":
         return _say("touchpad_on" if res.get("touchpad") else "touchpad_off", lang)
     if name == "night_light":
@@ -257,7 +263,7 @@ def _parse_clause(c, last_dir):
             out.append(("volume", a))
     elif re.search(r"\b(riattiva l audio|unmute|reactiva el sonido)\b", c):
         out.append(("volume", {"mode": "unmute"}))
-    elif re.search(r"\b(mut[eo]|silenz\w*|silenci\w*|togli l audio|zitto)\b", c):
+    elif re.search(r"\b(mut[eo]|silenz\w*|silenci\w*|togli l audio|zitto)\b", c) and not re.search(r"\b(ventol\w*|ventilador\w*|fans?)\b", c):
         out.append(("volume", {"mode": "mute"}))
     if re.search(r"\b(zoom\w*|ingrandisc\w*|ingrandire|rimpicciolisc\w*|rimpicciolire|ingrandimento|agranda\w*|acerca\w*|aleja\w*)\b", c):
         shrink = own == "down" or re.search(r"\b(rimpicciolisc\w*|rimpicciolire|zoom out|aleja\w*)\b", c)
@@ -317,6 +323,13 @@ def _parse_clause(c, last_dir):
         off = re.search(r"\b(spegn\w+|disattiv\w+|disabilit\w+|off|disable\w*|desactiv\w+|apaga\w*|togli)\b", c)
         on = re.search(r"\b(accend\w+|attiv\w+|abilit\w+|riattiv\w+|on|enable\w*|activ\w+|encend\w+)\b", c)
         out.append(("touchpad", {"state": "off" if off else "on" if on else "toggle"}))
+    if re.search(r"\b(ventol\w*|ventilador\w*|fans?)\b", c):
+        if re.search(r"\b(massim\w*|max\w*|piena|tutta|full|turbo|alte?|forti?|veloc\w*|high|fast)\b", c):
+            out.append(("fan", {"level": "max"}))
+        elif re.search(r"\b(silenzios\w*|silent\w*|quiet\w*|silencios\w*|piano|basse?|lente?|low|slow)\b", c):
+            out.append(("fan", {"level": "quiet"}))
+        elif re.search(r"\b(normal\w*|auto\w*|standard|medie?)\b", c):
+            out.append(("fan", {"level": "normal"}))
     if re.search(r"\b(risparmio energetico|ahorro de energia|power sav\w+|battery saver)\b", c):
         out.append(("power_profile", {"state": "power-saver"}))
     elif re.search(r"\b(prestazion\w+|performance|rendimiento)\b", c) and re.search(r"\b(modalita|modo|mode|profilo|profile|perfil|metti|attiva|massim\w+|max|set|pon\w*)\b", c):

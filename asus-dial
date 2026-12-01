@@ -46,7 +46,7 @@ MENU_TIMEOUT_MS = 10000
 MENU_SIZE = 560
 HOLD_MS = 350
 PRESS_ROTATE_UNITS = 5  # total travel while pressed that opens the menu (net is noisy under pressure)
-SCROLL, VOLUME, BRIGHT, ZOOM, VIDEO, TABS, ARROWS, HOUSE, POWER, DICE, TIMER, SPEED, NIGHT, WINDOWS, FIND, KEYLIGHT, LANGUAGE, RICK, AI, GPU, SUSPEND, PROFILE, TOUCHPAD = range(23)
+SCROLL, VOLUME, BRIGHT, ZOOM, VIDEO, TABS, ARROWS, HOUSE, POWER, DICE, TIMER, SPEED, NIGHT, WINDOWS, FIND, KEYLIGHT, LANGUAGE, RICK, AI, GPU, SUSPEND, PROFILE, TOUCHPAD, FAN = range(24)
 ID_TO_TOOL = {i: n for n, i in enumerate(acfg.BUILTIN_IDS)}  # built-in mode id -> tool number (same order as above)
 CUSTOM_BASE = 1000  # custom modes are numbered CUSTOM_BASE + their index in the config
 ICONS, NAMES_L = acfg.ICONS, acfg.NAMES_L
@@ -79,6 +79,13 @@ STR = {
     "profile_performance": ("🚀 Performance", "🚀 Rendimiento", "🚀 Prestazioni"),
     "profile_na": ("⚡ Power modes not available (power-profiles-daemon)", "⚡ Perfiles de energía no disponibles (power-profiles-daemon)",
                    "⚡ Profili energetici non disponibili (power-profiles-daemon)"),
+    "fan_quiet": ("🌀 Fans: quiet", "🌀 Ventiladores: silenciosos", "🌀 Ventole: silenziose"),
+    "fan_normal": ("🌀 Fans: normal", "🌀 Ventiladores: normales", "🌀 Ventole: normali"),
+    "fan_max": ("🔥 Fans: maximum", "🔥 Ventiladores: al máximo", "🔥 Ventole: al massimo"),
+    "fan_na": ("🌀 Fan control not available on this PC", "🌀 Control de ventiladores no disponible en este PC",
+               "🌀 Controllo ventole non disponibile su questo PC"),
+    "fan_perm": ("🌀 Fans: permission missing, run ./install.sh again", "🌀 Ventiladores: falta el permiso, ejecuta ./install.sh otra vez",
+                 "🌀 Ventole: manca il permesso, riesegui ./install.sh"),
     "suspend_hint": ("😴 Click to sleep (3 s, any turn or click cancels)", "😴 Clic para suspender (3 s, cualquier giro o clic cancela)",
                      "😴 Clic per sospendere (3 s, un giro o un clic annulla)"),
     "suspend_count": ("😴 Sleeping in {n} s — click or rotate to cancel", "😴 Suspendiendo en {n} s — clic o giro para cancelar",
@@ -181,6 +188,8 @@ BROWSER_PROCS = ("firefox", "chrome", "chromium", "brave", "vivaldi", "opera", "
 FOCUS_CACHE_S = 0.3
 MAG_STEP = 0.25  # screen magnifier factor per zoom step
 MAG_MAX = 16.0
+FAN_LEVELS = ("quiet", "normal", "max")  # Fan mode: quiet = auto fans + power saver, normal = auto + balanced, max = full speed + performance
+FAN_PROFILE = {"quiet": "power-saver", "normal": "balanced", "max": "performance"}
 KEYLIGHT_LEVELS = 3  # the ASUS keyboard backlight has levels 0..3
 VOLUME_BOOST_MAX = 1.5  # how far the wheel can take the volume once the boost is on (double click in Volume mode)
 VOLUME_DOUBLE_CLICK_MS = 350  # from the end of the first click to the start of the second one
@@ -983,7 +992,7 @@ class Overlay(Gtk.Window):
 class Dial:
     # dial units needed per step of each tool; one physical detent is ~8-10 units
     STEP = {SCROLL: 6, VOLUME: 8, BRIGHT: 8, ZOOM: 8, VIDEO: 8, TABS: 8, ARROWS: 8,
-            DICE: 8, TIMER: 8, SPEED: 8, NIGHT: 8, WINDOWS: 8, FIND: 8, KEYLIGHT: 8, LANGUAGE: 8, RICK: 8, AI: 8, GPU: 8, SUSPEND: 8, PROFILE: 16, TOUCHPAD: 8}
+            DICE: 8, TIMER: 8, SPEED: 8, NIGHT: 8, WINDOWS: 8, FIND: 8, KEYLIGHT: 8, LANGUAGE: 8, RICK: 8, AI: 8, GPU: 8, SUSPEND: 8, PROFILE: 16, TOUCHPAD: 8, FAN: 16}
 
     def __init__(self, args):
         self.args = args
@@ -1357,6 +1366,8 @@ class Dial:
             self.profile_step(d)
         elif tool == TOUCHPAD:
             self.show_touchpad()
+        elif tool == FAN:
+            self.fan_step(d)
         elif tool == AI:
             self.ai_level = max(0, min(len(AI_LEVELS) - 1, self.ai_level + d))
             self.save_ai_level()
@@ -1417,6 +1428,8 @@ class Dial:
             self.profile_step(1, wrap=True)
         elif tool == TOUCHPAD:
             self.touchpad_toggle()
+        elif tool == FAN:
+            self.fan_step(1, wrap=True)
         elif tool == KEYLIGHT:
             self.keylight_last = self.keylight_last if self.get_keylight() == 0 else self.get_keylight()
             self.set_keylight(self.keylight_last if self.get_keylight() == 0 else 0)
@@ -1764,6 +1777,85 @@ class Dial:
             return
         self.show_label(L("profile_" + now), have.index(now) / max(1, len(have) - 1))
 
+    # --- fans: the asus-wmi driver lets them run on their own (pwm*_enable = 2) or at full speed (0); the quiet and
+    # normal levels also pick the power profile, since less heat is what really makes them slow down ---
+    @staticmethod
+    def fan_hwmon():
+        for d in glob.glob("/sys/class/hwmon/hwmon*"):
+            try:
+                with open(d + "/name") as f:
+                    if f.read().strip() == "asus" and glob.glob(d + "/pwm[0-9]_enable"):
+                        return d
+            except OSError:
+                continue
+        return None
+
+    def fan_level(self):
+        d = self.fan_hwmon()
+        if not d:
+            return None
+        try:
+            with open(d + "/pwm1_enable") as f:
+                if f.read().strip() == "0":
+                    return "max"
+        except OSError:
+            pass
+        return "quiet" if self.desk.power_profile() == "power-saver" else "normal"
+
+    def set_fan_level(self, level):
+        """Returns None when it worked, otherwise the key of the message that says why not."""
+        d = self.fan_hwmon()
+        if not d:
+            return "fan_na"
+        try:
+            for path in sorted(glob.glob(d + "/pwm[0-9]_enable")):
+                with open(path, "w") as f:
+                    f.write("0" if level == "max" else "2")
+        except PermissionError:
+            return "fan_perm"
+        except OSError:
+            if level == "max":
+                return "fan_na"
+        prof = FAN_PROFILE[level]
+        if prof in self.desk.power_profiles() and self.desk.power_profile() != prof:
+            self.desk.set_power_profile(prof)
+        return None
+
+    def fan_step(self, d, wrap=False):
+        now = self.fan_level()
+        if now is None:
+            self.show_label(L("fan_na"))
+            return
+        i = FAN_LEVELS.index(now) + d
+        i = i % len(FAN_LEVELS) if wrap else max(0, min(len(FAN_LEVELS) - 1, i))
+        if FAN_LEVELS[i] != now:
+            err = self.set_fan_level(FAN_LEVELS[i])
+            if err:
+                self.show_label(L(err))
+                return
+        self.show_fan()
+
+    def fan_rpm(self):
+        d, out = self.fan_hwmon(), []
+        for path in sorted(glob.glob((d or "/nonexistent") + "/fan[0-9]_input")):
+            try:
+                with open(path) as f:
+                    rpm = int(f.read().strip())
+                with open(path.replace("_input", "_label")) as f:
+                    name = f.read().strip().replace("_fan", "").upper()
+            except (OSError, ValueError):
+                continue
+            out.append(f"{name} {rpm} rpm")
+        return " · ".join(out)
+
+    def show_fan(self):
+        level = self.fan_level()
+        if level is None:
+            self.show_label(L("fan_na"))
+            return
+        rpm = self.fan_rpm()
+        self.show_label(L("fan_" + level) + (f"  ({rpm})" if rpm else ""), FAN_LEVELS.index(level) / (len(FAN_LEVELS) - 1))
+
     # --- touchpad: a click switches it on or off ---
     def touchpad_toggle(self):
         on = self.desk.touchpad_enabled()
@@ -2025,7 +2117,7 @@ class Dial:
         v, muted = self.get_volume()
         return {"volume": round(v * 100), "muted": muted, "brightness": self.get_brightness(), "night_light": self.night_is_on(),
                 "timer_left_s": round(self.timer_left()) if self.timer_end else 0, "dial_mode": acfg.BUILTIN_IDS[self.tool] if self.tool < CUSTOM_BASE else "custom",
-                "screen_zoom": self.get_magnifier()}
+                "screen_zoom": self.get_magnifier(), "fan": self.fan_level()}
 
     def api_volume(self, a):
         mode = a.get("mode", "set")
@@ -2220,6 +2312,17 @@ class Dial:
             raise ValueError("no touchpad control")
         self.show_touchpad()
         return {"touchpad": want}
+
+    def api_fan(self, a):
+        """level: quiet | normal | max."""
+        level = a.get("level", "")
+        if level not in FAN_LEVELS:
+            raise ValueError("level must be quiet, normal or max")
+        err = self.set_fan_level(level)
+        if err:
+            raise ValueError("no fan control" if err == "fan_na" else "no permission for the fans (run install.sh again)")
+        self.show_fan()
+        return {"fan": level}
 
     def api_suspend(self, _a):
         """Sleep, after the same 3 seconds as the wheel's mode (turning or clicking the wheel cancels it)."""

@@ -1,3 +1,5 @@
 # Lets the "input" group read the ASUS Dial (I2C HID 0B05:0220) and create virtual input devices.
 SUBSYSTEM=="hidraw", KERNELS=="0018:0B05:0220.*", GROUP="input", MODE="0660"
 KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"
+# Lets the "input" group switch the ASUS fans between automatic (2) and full speed (0) for the Fan mode.
+SUBSYSTEM=="hwmon", ATTR{name}=="asus", RUN+="/bin/sh -c 'chgrp input /sys%p/pwm*_enable; chmod g+w /sys%p/pwm*_enable'"

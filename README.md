@@ -6,7 +6,7 @@
 
 # English
 
-Unofficial driver for the **ASUS Dial** knob (found on ProArt StudioBook laptops) on Linux with **GNOME** or **KDE Plasma**, with an on-screen radial menu and 23 modes.
+Unofficial driver for the **ASUS Dial** knob (found on ProArt StudioBook laptops) on Linux with **GNOME** or **KDE Plasma**, with an on-screen radial menu and 24 modes.
 
 The kernel creates no input device for the dial. This program reads the raw data from `hidraw`, turns it into actions (scroll, volume, zoom…) and shows a menu and messages on screen.
 
@@ -46,6 +46,7 @@ The kernel creates no input device for the dial. This program reads the raw data
 | 🌐 **Language** | cycles English → Español → Italiano (default: English) | shows the current language |
 | 🎮 **GPU** | picks one of the PC's graphics cards (only shown if the PC has two or more) | the card and whether it is integrated or dedicated; click makes your apps use it |
 | ⚡ **Power mode** | power saver ↔ balanced ↔ performance, applied at once | next profile |
+| 🌀 **Fans** | quiet (automatic fans + power saver) ↔ normal (automatic + balanced) ↔ **maximum** (fans at full speed + performance), with the fans' rpm | next level |
 | 🖱 **Touchpad** | — | switches the touchpad on or off |
 | 😴 **Sleep** | — | click starts a 3-second countdown, then the PC suspends; turning or clicking the wheel cancels it |
 | ⏻ **Power off** | keep rotating clockwise to arm a 5-second shutdown countdown | – |
@@ -223,7 +224,7 @@ Created by **ALEXLIONBIT** (human, red clothes, curly hair) together with **Clau
 
 # Español
 
-Controlador no oficial para la rueda **ASUS Dial** (la de los portátiles ProArt StudioBook) en Linux con **GNOME** o **KDE Plasma**, con un menú circular en pantalla y 23 modos.
+Controlador no oficial para la rueda **ASUS Dial** (la de los portátiles ProArt StudioBook) en Linux con **GNOME** o **KDE Plasma**, con un menú circular en pantalla y 24 modos.
 
 El kernel no crea ningún dispositivo de entrada para la rueda. Este programa lee los datos en bruto de `hidraw`, los convierte en acciones (desplazar, volumen, zoom…) y muestra un menú y mensajes en pantalla.
 
@@ -261,6 +262,7 @@ El kernel no crea ningún dispositivo de entrada para la rueda. Este programa le
 | 🌐 **Idioma** | cambia entre English → Español → Italiano (por defecto: English) | muestra el idioma actual |
 | 🎮 **GPU** | elige una de las tarjetas gráficas del PC (solo aparece si el PC tiene dos o más) | la tarjeta y si es integrada o dedicada; el clic hace que tus apps la usen |
 | ⚡ **Energía** | ahorro ↔ equilibrado ↔ rendimiento, se aplica al momento | perfil siguiente |
+| 🌀 **Ventiladores** | silenciosos (automáticos + ahorro de energía) ↔ normales (automáticos + equilibrado) ↔ **al máximo** (a toda velocidad + rendimiento), con las rpm | siguiente nivel |
 | 🖱 **Touchpad** | — | activa o desactiva el touchpad |
 | 😴 **Suspender** | — | el clic inicia una cuenta atrás de 3 s y el PC se suspende; girar o hacer clic en la rueda la cancela |
 | ⏻ **Apagar** | sigue girando en sentido horario para activar una cuenta atrás de 5 segundos | – |
@@ -438,7 +440,7 @@ Creado por **ALEXLIONBIT** (humano, ropa roja, pelo rizado) junto con **Claude**
 
 # Italiano
 
-Driver non ufficiale per la **manopola ASUS Dial** (quella dei portatili ProArt StudioBook) su Linux con **GNOME** o **KDE Plasma**, con un menu circolare a schermo e 23 modalità.
+Driver non ufficiale per la **manopola ASUS Dial** (quella dei portatili ProArt StudioBook) su Linux con **GNOME** o **KDE Plasma**, con un menu circolare a schermo e 24 modalità.
 
 Il kernel non crea nessun dispositivo di input per la manopola. Questo programma legge i dati grezzi da `hidraw`, li trasforma in azioni (scorrere, volume, zoom…) e mostra un menu e dei messaggi a schermo.
 
@@ -476,6 +478,7 @@ Il kernel non crea nessun dispositivo di input per la manopola. Questo programma
 | 🌐 **Lingua** | passa da English → Español → Italiano (predefinita: English) | mostra la lingua attuale |
 | 🎮 **GPU** | sceglie una delle schede grafiche del PC (compare solo se il PC ne ha due o più) | la scheda e se è integrata o dedicata; il clic fa usare quella alle tue app |
 | ⚡ **Energia** | risparmio ↔ bilanciato ↔ prestazioni, si applica subito | profilo successivo |
+| 🌀 **Ventole** | silenziose (automatiche + risparmio energetico) ↔ normali (automatiche + bilanciato) ↔ **al massimo** (piena velocità + prestazioni), con i giri al minuto | livello successivo |
 | 🖱 **Touchpad** | — | attiva o disattiva il touchpad |
 | 😴 **Sospendi** | — | il clic avvia un conto alla rovescia di 3 s e il PC va in sospensione; girare o cliccare la manopola annulla |
 | ⏻ **Arresta** | ruotando a lungo in senso orario spegne il PC dopo un conto alla rovescia di 5 secondi | – |

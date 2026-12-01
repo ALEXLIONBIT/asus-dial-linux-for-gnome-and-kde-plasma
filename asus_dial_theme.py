@@ -128,6 +128,7 @@ PLASMA_ICONS = {
     "✨": ("games-highscores", "starred", "star-shape"), "🤖": ("dialog-messages", "im-user"),
     "🎮": ("preferences-desktop-display-randr", "video-display"), "😴": ("system-suspend",),
     "🖱": ("input-touchpad", "input-mouse"), "⚡": ("speedometer", "battery-profile-performance"), "🍃": ("battery-profile-powersave", "battery-low"),
+    "🌀": ("fan", "temperature-normal", "cpu"), "🔥": ("temperature-high", "fan"),
     "⚖": ("battery-profile-balanced", "speedometer"), "🚀": ("battery-profile-performance", "speedometer"),
 }
 _icon_themes, _icons = {}, {}
