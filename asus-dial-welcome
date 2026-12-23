@@ -25,6 +25,8 @@ import asus_dial_characters as chars
 import asus_dial_config as acfg
 
 FPS = 30
+# GNOME starts the autostart programs while the desktop is still coming up, and ignores X-GNOME-Autostart-Delay
+LOGIN_DELAY_S = 4
 
 
 class WelcomeWindow(Gtk.Window):
@@ -42,14 +44,24 @@ class WelcomeWindow(Gtk.Window):
         self.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
         self.connect("draw", self.on_draw)
         self.connect("realize", lambda w: w.get_window().input_shape_combine_region(cairo.Region(), 0, 0))
-        display = self.get_screen().get_display()
-        g = (display.get_primary_monitor() or display.get_monitor(0)).get_geometry()
-        w, h = int(g.width * 0.55), int(g.height * 0.46)
-        self.resize(w, h)
-        self.move(g.x, g.y + g.height - h)
+        self.geom = None
+        self.place()
         self.t0 = GLib.get_monotonic_time() / 1e6
         self.show_all()
         GLib.timeout_add(int(1000 / FPS), self.tick)
+
+    def place(self):
+        """Puts the strip along the bottom edge of the screen, and again if the screen changes under it: a new scale
+        doubles an X11 window in place, and half of it would end up below the screen."""
+        display = self.get_screen().get_display()
+        g = (display.get_primary_monitor() or display.get_monitor(0)).get_geometry()
+        geom = (g.x, g.y, g.width, g.height, self.get_scale_factor())
+        if geom == self.geom:
+            return
+        self.geom = geom
+        w, h = int(g.width * 0.55), int(g.height * 0.46)
+        self.resize(w, h)
+        self.move(g.x, g.y + g.height - h)
 
     def elapsed(self):
         return GLib.get_monotonic_time() / 1e6 - self.t0
@@ -58,6 +70,7 @@ class WelcomeWindow(Gtk.Window):
         if self.elapsed() >= self.scene.total:
             Gtk.main_quit()
             return False
+        self.place()
         self.queue_draw()
         return True
 
@@ -80,9 +93,19 @@ def read_lang():
 
 def main():
     cfg = acfg.load()
-    if "--now" not in sys.argv and not cfg["welcome"].get("enabled", True):
+    preview = "--now" in sys.argv
+    if not preview and not cfg["welcome"].get("enabled", True):
         return 0
-    WelcomeWindow(chars.Welcome(cfg, read_lang()))
+    scene = chars.Welcome(cfg, read_lang())
+
+    def show():
+        WelcomeWindow(scene)
+        return False
+
+    if not preview and "gnome" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
+        GLib.timeout_add_seconds(LOGIN_DELAY_S, show)  # inside the main loop, so GTK hears of screen changes meanwhile
+    else:
+        show()
     Gtk.main()
     return 0
 
